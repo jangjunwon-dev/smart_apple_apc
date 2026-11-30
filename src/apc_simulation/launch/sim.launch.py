@@ -83,6 +83,8 @@ def generate_launch_description():
             # 엔티티 생성/삭제 서비스 (UserCommands 시스템 제공)
             f'/world/{WORLD_NAME}/create@ros_gz_interfaces/srv/SpawnEntity',
             f'/world/{WORLD_NAME}/remove@ros_gz_interfaces/srv/DeleteEntity',
+            # 엔티티 위치 옮기기 (apple_carrier: 로봇 위 사과가 로봇을 따라감)
+            f'/world/{WORLD_NAME}/set_pose@ros_gz_interfaces/srv/SetEntityPose',
         ],
         remappings=[
             (belt_gz_topic, '/apc/conveyor/cmd_vel'),

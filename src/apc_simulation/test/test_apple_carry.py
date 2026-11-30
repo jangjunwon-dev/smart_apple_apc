@@ -1,0 +1,66 @@
+"""apple_carry(운반 연출 계산) 테스트 (ROS 없이 실행)."""
+import math
+import xml.etree.ElementTree as ET
+
+import pytest
+
+from apc_simulation.apple_carry import (
+    load_pose, load_sdf, PILE_COLS, PILE_ROWS, pile_apple_sdf, pile_slot,
+    radius_from_diameter, TRAY_Z,
+)
+
+PICKUP = (1.0, 0.0)
+ZONES = {'A': (4.0, 2.0), 'B': (4.0, 0.0), 'C': (4.0, -2.0), 'R': (0.0, -3.0)}
+LIDAR_TOP = 0.155            # TurtleBot3 Waffle LDS 하우징 윗면 (대략)
+LIDAR_PLANE = 0.13
+
+
+def test_radius_from_diameter():
+    assert radius_from_diameter(80.0) == pytest.approx(0.04)
+    assert radius_from_diameter(0.0) == 0.04             # 모름 → 기본값
+    assert radius_from_diameter(float('nan')) == 0.04
+    assert radius_from_diameter(300.0) == 0.05            # 큰 값은 자름
+    assert radius_from_diameter(20.0) == 0.03
+
+
+def test_load_pose_behind_robot_center():
+    x, y, yaw = load_pose(1.0, 0.0, math.pi)              # -x 를 보고 있으면 뒤쪽은 +x
+    assert x == pytest.approx(1.03) and y == pytest.approx(0.0) and yaw == math.pi
+
+
+@pytest.mark.parametrize('zone', ZONES)
+def test_pile_slots_inside_zone_and_away_from_center(zone):
+    zx, zy = ZONES[zone]
+    slots = [pile_slot((zx, zy), PICKUP, i) for i in range(PILE_COLS * PILE_ROWS)]
+    for x, y, _ in slots:
+        assert abs(x - zx) <= 0.45 and abs(y - zy) <= 0.45, f'{zone}: ({x:.2f}, {y:.2f}) 구역 밖'
+        assert math.hypot(x - zx, y - zy) >= 0.2           # 로봇이 서는 중심은 비움
+    # 자리가 서로 겹치지 않음 (지름 0.1 m 사과)
+    for i, a in enumerate(slots):
+        for b in slots[i + 1:]:
+            assert math.hypot(a[0] - b[0], a[1] - b[1]) >= 0.1
+
+
+def test_pile_slot_far_side_from_pickup_and_wraps():
+    x, _, yaw = pile_slot(ZONES['B'], PICKUP, 0)
+    assert x > 4.0 and yaw == pytest.approx(0.0)          # 픽업(-x 쪽)의 반대편
+    assert pile_slot(ZONES['B'], PICKUP, 12) == pile_slot(ZONES['B'], PICKUP, 0)
+
+
+@pytest.mark.parametrize('model', ['ycb', 'sphere'])
+def test_sdf_has_no_collision_and_heights_clear_lidar(model):
+    load = ET.fromstring(load_sdf('amr_load_7', 0.045, model))
+    pile = ET.fromstring(pile_apple_sdf('pile_B_007', 0.049, model))
+    for root in (load, pile):
+        assert root.find('.//collision') is None          # 시각 연출 전용
+    assert load.find('.//static').text == 'false'
+    assert load.find('.//gravity').text == 'false'
+    assert pile.find('.//static').text == 'true'
+    assert TRAY_Z > LIDAR_TOP                              # 쟁반이 라이다를 가리지 않음
+    z_apple = float(pile.find(".//visual[@name='apple']/pose").text.split()[2])
+    assert z_apple + 0.049 < LIDAR_PLANE                   # 더미 사과 윗면 < 라이다 평면
+
+
+def test_unknown_model_rejected():
+    with pytest.raises(ValueError):
+        load_sdf('x', 0.04, 'cube')

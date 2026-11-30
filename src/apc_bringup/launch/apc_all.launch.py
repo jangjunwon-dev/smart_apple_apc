@@ -11,6 +11,7 @@ ros2 launch apc_bringup apc_all.launch.py amr_x:=1.0 amr_y:=-1.0   # AMR 시작 
     (기본값도 sim.launch.py 와 같음 → 인자 없이 실행하면 sim.launch.py 단독 실행과 같은 월드·외형)
   - amr_mock:=false → 🅑 apc_amr/launch/nav2.launch.py (지도·AMCL·Nav2) 를 함께 실행하고
     task_manager_node 가 Nav2 로 실제 주행 (픽업 → 구역 하역 → 픽업 복귀 반복)
+    + apple_carrier: 적재하면 로봇 위에 사과, 하역하면 구역에 사과 더미 (carry_apples:=false 로 끔)
     지도는 world 와 같은 이름의 apc_simulation/maps/*.yaml 을 자동 선택 (map:=<yaml> 로 직접 지정 가능)
     ※ AMCL 초기 위치는 amr_robot.py 기본값 (1.5, 0, 0) — amr_x/amr_y/amr_yaw 를 바꾸면 위치 추정이 어긋남
 """
@@ -66,6 +67,13 @@ def _nav2(context):
         PythonLaunchDescriptionSource(nav2_launch),
         # task_manager_node 는 아래에서 한 번만 실행 (mock 전환을 한곳에서)
         launch_arguments={'map': map_yaml, 'start_task_manager': 'false'}.items()))
+    if _is_true(context, 'carry_apples'):
+        # 적재 때 로봇 위에 사과, 하역 때 구역 바닥에 사과 더미 (충돌 없는 시각 연출)
+        actions.append(Node(
+            package='apc_simulation', executable='apple_carrier', name='apple_carrier',
+            parameters=[{'use_sim_time': True,
+                         'apple_model': LaunchConfiguration('apple_model').perform(context)}],
+            output='screen'))
     return actions
 
 
@@ -85,6 +93,8 @@ def generate_launch_description():
         DeclareLaunchArgument('vision_mock', default_value='true'),
         DeclareLaunchArgument('amr_mock', default_value='true',
                               description='false 면 Nav2 로 실제 주행 (nav2.launch.py 함께 실행)'),
+        DeclareLaunchArgument('carry_apples', default_value='true',
+                              description='amr_mock:=false 일 때 로봇 위 사과·구역 사과 더미 연출'),
         DeclareLaunchArgument('map', default_value='',
                               description='Nav2 지도 yaml (비우면 world 이름으로 maps/ 에서 선택)'),
         *sim_arg_decls,
