@@ -4,6 +4,8 @@
 #
 # 사용법 (저장소 루트에서):
 #   bash scripts/run_apc.sh                     # 기본 월드 + 실제 YOLO 판정 + 바로 키보드로 로봇 조종
+#   bash scripts/run_apc.sh --auto              # Nav2 자동 운반 (판정 → 구역 하역 → 복귀), 이 터미널은 한국어 모니터
+#   bash scripts/run_apc.sh --auto --preview    # 시연: 창고 배경 월드에서 자동 운반
 #   bash scripts/run_apc.sh --no-teleop         # 키보드 조종 없이 launch 로그를 이 터미널에 출력
 #   bash scripts/run_apc.sh --preview           # 창고 배경 월드 (시연용, 더 무거움)
 #   bash scripts/run_apc.sh --mock-vision       # YOLO 없이 무작위 등급 (모델 파일 없을 때)
@@ -16,6 +18,10 @@
 # 키보드 조종 (기본): 시뮬이 켜지면 이 터미널에서 바로 로봇을 움직일 수 있음
 #   w/↑ 앞  s/↓ 뒤  a/← 왼쪽  d/→ 오른쪽  (누르고 있는 동안만)  space 정지  f 시점 따라가기(풀기: Gazebo 창에서 Esc)
 #   q 또는 Ctrl+C → 조종과 시뮬 모두 종료.  launch 로그는 log/run_apc/ 에 저장
+#
+# 자동 운반 (--auto): AMR 을 Nav2 로 실제 주행 (apc_all amr_mock:=false → 🅑 nav2.launch.py)
+#   월드에 맞는 지도(apc_simulation/maps/*.yaml) 자동 선택, 키보드 조종은 꺼짐(같은 /cmd_vel 충돌 방지)
+#   이 터미널에는 grade_monitor (판정·AMR 상태·운반 완료 누적) 가 뜸. Nav2 준비까지 20~40초 걸림
 #
 # 하는 일:
 #   1. ROS 2 Lyrical, .venv, install/setup.bash 를 source
@@ -36,7 +42,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_PATH="${HOME}/apc_ws/models/apple_grader.pt"   # grader_node 의 model_path 기본값과 같음
 
 usage() {
-  sed -n '5,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -47,6 +53,7 @@ HEADLESS="false"
 APPLE_MODEL="ycb"
 DO_BUILD=0
 TELEOP=1
+AMR_MOCK="true"
 EXTRA_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -56,6 +63,7 @@ while [[ $# -gt 0 ]]; do
     --sphere)      APPLE_MODEL="sphere" ;;
     --build)       DO_BUILD=1 ;;
     --no-teleop)   TELEOP=0 ;;
+    --auto)        AMR_MOCK="false" ;;
     -h|--help)     usage 0 ;;
     --)            shift; EXTRA_ARGS=("$@"); break ;;
     *) echo "❌ 모르는 옵션: $1" >&2; usage 1 ;;
@@ -115,19 +123,26 @@ fi
 
 # ---------- 실행 ----------
 LAUNCH_ARGS=(world:="$WORLD" headless:="$HEADLESS" apple_model:="$APPLE_MODEL"
-             vision_mock:="$VISION_MOCK" amr_mock:=true "${EXTRA_ARGS[@]}")
+             vision_mock:="$VISION_MOCK" amr_mock:="$AMR_MOCK" "${EXTRA_ARGS[@]}")
 # 로봇을 안 띄우면 조종할 것이 없음
 for a in "${EXTRA_ARGS[@]}"; do
   [[ "$a" == "spawn_amr:=false" ]] && TELEOP=0
 done
 # 키보드 입력을 받을 수 없는 환경(파이프·원격 실행 등)이면 조종 끔
 [[ -t 0 ]] || TELEOP=0
+# 이 터미널에 띄울 것: teleop(키보드 조종) / monitor(자동 운반 모니터) / 없음(launch 로그)
+FRONT="none"
+if [[ "$TELEOP" -eq 1 ]]; then
+  FRONT=$([[ "$AMR_MOCK" == "false" ]] && echo monitor || echo teleop)
+fi
 
 echo "🚀 월드=${WORLD}  비전=$([[ $VISION_MOCK == true ]] && echo mock || echo YOLO)  " \
-     "AMR=mock  사과=${APPLE_MODEL}  headless=${HEADLESS}"
-echo "   판정 결과(한국어): 새 터미널에서 ros2 run apc_simulation grade_monitor"
+     "AMR=$([[ $AMR_MOCK == true ]] && echo mock || echo 'Nav2 자동')  사과=${APPLE_MODEL}  headless=${HEADLESS}"
+if [[ "$FRONT" != "monitor" ]]; then
+  echo "   판정 결과(한국어): 새 터미널에서 ros2 run apc_simulation grade_monitor"
+fi
 
-if [[ "$TELEOP" -eq 0 ]]; then
+if [[ "$FRONT" == "none" ]]; then
   exec ros2 launch apc_bringup apc_all.launch.py "${LAUNCH_ARGS[@]}"
 fi
 
@@ -160,7 +175,11 @@ trap cleanup EXIT
 trap 'exit 130' INT TERM
 
 echo "   launch 로그: $LOG_FILE  (다른 터미널에서 보기: tail -f $LOG_DIR/latest.log)"
-echo "⏳ 시뮬 시작 중... (Gazebo 창이 뜨면 이 터미널을 클릭하고 키를 누르세요)"
+if [[ "$FRONT" == "monitor" ]]; then
+  echo "⏳ 시뮬·Nav2 시작 중... Nav2 가 준비되면(20~40초) 로봇이 스스로 움직입니다. 종료: Ctrl+C"
+else
+  echo "⏳ 시뮬 시작 중... (Gazebo 창이 뜨면 이 터미널을 클릭하고 키를 누르세요)"
+fi
 sleep 3
 if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
   echo "❌ 시뮬이 바로 종료됐습니다. 로그 마지막 부분:" >&2
@@ -169,5 +188,9 @@ if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
 fi
 
 set +e
-ros2 run apc_simulation amr_teleop
+if [[ "$FRONT" == "monitor" ]]; then
+  ros2 run apc_simulation grade_monitor
+else
+  ros2 run apc_simulation amr_teleop
+fi
 set -e

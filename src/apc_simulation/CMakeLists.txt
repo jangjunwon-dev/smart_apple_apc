@@ -41,6 +41,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_nav2_map test/test_nav2_map.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
   )
+  # 월드 → Nav2 지도 고르기 (apc_all amr_mock:=false)
+  ament_add_pytest_test(test_nav_maps test/test_nav_maps.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+  )
   # 월드 구역 좌표 ↔ apc_amr/config/zones.yaml 일치 검사
   ament_add_pytest_test(test_zones_consistency test/test_zones_consistency.py)
 endif()
