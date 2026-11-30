@@ -1,6 +1,6 @@
 """🅑 AMR 운반 작업 관리 노드.
 
-/apc/apple_grade 를 받아 등급별 적재 구역(zones.yaml)을 배정하고 운반 작업 큐를 관리한다.
+/apc/apple_grade 를 받아 픽업, 등급별 적재 구역 이동, 하역, 픽업 복귀를 반복한다.
 
 - mock:=true  → Nav2 없이 이동 시간을 흉내 내며 상태만 발행
 - mock:=false → Nav2 NavigateToPose 액션으로 실제 주행
@@ -8,7 +8,8 @@
 토픽/메시지 규약: docs/03_architecture.md
 """
 from collections import deque
-from math import isfinite
+from enum import Enum
+from math import cos, isfinite, sin
 from time import monotonic
 
 import rclpy
@@ -16,6 +17,7 @@ from action_msgs.msg import GoalStatus
 from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from rclpy.action import ActionClient
+from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -32,6 +34,12 @@ DEFAULT_ZONE_BY_GRADE = {
 NAV_STATE_QUERY_TIMEOUT_SEC = 2.0
 
 
+class Travel(Enum):
+    TO_PICKUP = '픽업 위치 이동'
+    TO_ZONE = '적재 구역 이동'
+    RETURN_TO_PICKUP = '픽업 위치 복귀'
+
+
 class TaskManagerNode(Node):
 
     def __init__(self):
@@ -39,6 +47,10 @@ class TaskManagerNode(Node):
         self.declare_parameter('mock', True)
         self.declare_parameter('robot_id', 'amr_1')
         self.declare_parameter('mock_travel_sec', 5.0)
+        self.declare_parameter('pickup_xy', Parameter.Type.DOUBLE_ARRAY)
+        self.declare_parameter('pickup_yaw', 0.0)
+        self.declare_parameter('loading_sec', 1.0)
+        self.declare_parameter('unloading_sec', 1.0)
         # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y]
         for zone in DEFAULT_ZONE_BY_GRADE.values():
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
@@ -48,7 +60,9 @@ class TaskManagerNode(Node):
         self.queue = deque()
         self.state = AmrStatus.STATE_IDLE
         self.current = None          # (apple_id, zone_id)
-        self.remaining_sec = 0.0
+        self.at_pickup = False
+        self.travel = None
+        self.deadline = self.get_clock().now()
         if not self.mock:
             from nav2_msgs.action import NavigateToPose
 
@@ -59,8 +73,7 @@ class TaskManagerNode(Node):
 
         self.sub = self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.pub = self.create_publisher(AmrStatus, '/apc/amr_status', 10)
-        self.tick = 0.5
-        self.timer = self.create_timer(self.tick, self._step)
+        self.timer = self.create_timer(0.5, self._step)
         self.status_timer = self.create_timer(1.0, self._publish_status)
 
         mode = 'MOCK' if self.mock else 'NAV2'
@@ -72,26 +85,60 @@ class TaskManagerNode(Node):
         self.queue.append((msg.apple_id, zone))
         self.get_logger().info(f'작업 추가: apple#{msg.apple_id} → {zone} (대기 {len(self.queue)})')
 
-    def _step(self):
+    def _step(self) -> None:
         if self.state == AmrStatus.STATE_IDLE and self.queue:
             if not self.mock and not self._nav_is_ready():
                 return
             self.current = self.queue.popleft()
-            self._set_state(AmrStatus.STATE_MOVING)
-            if self.mock:
-                self.remaining_sec = float(self.get_parameter('mock_travel_sec').value)
+            if self.at_pickup:
+                self._start_loading()
             else:
-                self._send_nav_goal(self.current[1])
+                self._start_travel(Travel.TO_PICKUP)
             return
 
-        if self.mock and self.state == AmrStatus.STATE_MOVING:
-            self.remaining_sec -= self.tick
-            if self.remaining_sec <= 0.0:
-                self._set_state(AmrStatus.STATE_UNLOADING)
+        if self.get_clock().now() < self.deadline:
+            return
+        if self.state == AmrStatus.STATE_MOVING and self.mock:
+            self._finish_travel()
+        elif self.state == AmrStatus.STATE_LOADING:
+            if self.mock or self._nav_is_ready():
+                self._start_travel(Travel.TO_ZONE)
         elif self.state == AmrStatus.STATE_UNLOADING:
-            self.get_logger().info(f'하역 완료: apple#{self.current[0]} @ {self.current[1]}')
-            self.current = None
-            self._set_state(AmrStatus.STATE_IDLE)
+            if self.mock or self._nav_is_ready():
+                apple_id, zone_id = self.current
+                self.get_logger().info(f'하역 완료: apple#{apple_id} @ {zone_id}')
+                self.current = None
+                self._start_travel(Travel.RETURN_TO_PICKUP)
+
+    def _start_loading(self) -> None:
+        self._set_deadline('loading_sec')
+        self._set_state(AmrStatus.STATE_LOADING)
+
+    def _set_deadline(self, parameter_name: str) -> None:
+        duration_sec = self.get_parameter(parameter_name).value
+        self.deadline = self.get_clock().now() + Duration(seconds=duration_sec)
+
+    def _start_travel(self, travel: Travel) -> None:
+        self.travel = travel
+        self.at_pickup = False
+        if self.mock:
+            self._set_deadline('mock_travel_sec')
+        self._set_state(AmrStatus.STATE_MOVING)
+        if not self.mock:
+            self._send_nav_goal()
+
+    def _finish_travel(self) -> None:
+        travel = self.travel
+        self.travel = None
+        if travel is Travel.TO_ZONE:
+            self._set_deadline('unloading_sec')
+            self._set_state(AmrStatus.STATE_UNLOADING)
+        else:
+            self.at_pickup = True
+            if travel is Travel.TO_PICKUP:
+                self._start_loading()
+            else:
+                self._set_state(AmrStatus.STATE_IDLE)
 
     def _nav_is_ready(self) -> bool:
         # 액션 서버는 bt_navigator가 비활성 상태일 때도 발견될 수 있다.
@@ -120,16 +167,26 @@ class TaskManagerNode(Node):
             self.nav_state_probe = None
         return False
 
-    def _send_nav_goal(self, zone_id: str) -> None:
-        xy = self.get_parameter_or(f'zone_{zone_id}_xy').value
+    def _send_nav_goal(self) -> None:
+        yaw = 0.0
+        coordinate_parameter = 'pickup_xy'
+        if self.travel is Travel.TO_ZONE:
+            coordinate_parameter = f'zone_{self.current[1]}_xy'
+        else:
+            yaw = self.get_parameter('pickup_yaw').value
+        xy = self.get_parameter_or(coordinate_parameter).value
         if xy is None or len(xy) != 2 or not all(isfinite(value) for value in xy):
-            self._nav_error('zones.yaml에 유효한 구역 좌표가 없습니다')
+            self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다')
             return
         goal = self.nav_goal_type()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.pose.pose.position.x, goal.pose.pose.position.y = xy
-        goal.pose.pose.orientation.w = 1.0
+        if not isfinite(yaw):
+            self._nav_error('zones.yaml에 유효한 pickup_yaw 값이 없습니다')
+            return
+        goal.pose.pose.orientation.z = sin(yaw / 2)
+        goal.pose.pose.orientation.w = cos(yaw / 2)
         try:
             goal_future = self.nav_client.send_goal_async(goal)
         except Exception as exc:
@@ -164,13 +221,13 @@ class TaskManagerNode(Node):
             )
             return
 
-        self.get_logger().info(f'Nav2 주행 성공: apple#{self.current[0]} → {self.current[1]}')
-        self._set_state(AmrStatus.STATE_UNLOADING)
+        self.get_logger().info(f'Nav2 주행 성공: {self.travel.value}')
+        self._finish_travel()
 
     def _nav_error(self, reason: str) -> None:
-        apple_id, zone_id = self.current
-        self.get_logger().error(f'apple#{apple_id} → {zone_id}: {reason}')
-        # 실패 작업과 대기 큐를 보존하고 다음 작업 출발을 막는다.
+        task = f' (apple#{self.current[0]} → {self.current[1]})' if self.current else ''
+        self.get_logger().error(f'{self.travel.value}{task}: {reason}')
+        # 운반 중인 작업과 대기 큐를 보존하고 다음 출발을 막는다.
         self._set_state(AmrStatus.STATE_ERROR)
 
     # ------------------------------------------------------------------

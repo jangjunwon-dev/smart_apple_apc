@@ -31,6 +31,9 @@ def generate_launch_description():
             f'{amcl_prefix}.initial_pose.x': amr_robot.DEFAULT_X,
             f'{amcl_prefix}.initial_pose.y': amr_robot.DEFAULT_Y,
             f'{amcl_prefix}.initial_pose.yaw': amr_robot.DEFAULT_YAW,
+            # 픽업 지점 근처의 짧은 이동도 진행으로 판정한다.
+            'controller_server.ros__parameters.progress_checker.required_movement_radius':
+                '0.15',
         },
         convert_types=True,
     )
