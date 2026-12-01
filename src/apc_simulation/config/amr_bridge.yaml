@@ -40,7 +40,7 @@
 
 # /imu: 현재 월드에 gz-sim-imu-system 플러그인이 없어 발행되지 않음.
 #   필요하면 apc_world.sdf 에 <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/> 추가
-#   (+ scripts/gen_preview_world.py, scripts/make_4lane.py 재생성) 후 아래 주석 해제
+#   (+ scripts/gen_preview_world.py 재생성) 후 아래 주석 해제
 # - ros_topic_name: "imu"
 #   gz_topic_name: "imu"
 #   ros_type_name: "sensor_msgs/msg/Imu"

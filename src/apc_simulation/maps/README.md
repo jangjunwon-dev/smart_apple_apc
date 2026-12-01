@@ -2,7 +2,7 @@
 
 | 파일 | 월드 | 크기 | 용도 |
 |---|---|---|---|
-| `apc_world.yaml` / `.pgm` | `apc_world.sdf` (기본) | 13.6 × 11.2 m | 평소 개발·Nav2 시험 (AMCL 기준물 기둥 6개·벽 2개 포함) |
+| `apc_world.yaml` / `.pgm` | `apc_world.sdf` (기본) | 13.6 × 11.2 m | 평소 개발·Nav2 시험 (AMCL 기준물 기둥 6개·벽 2개, 등급 레인 슈트·통 포함) |
 | `apc_world_v2_preview.yaml` / `.pgm` | `apc_world_v2_preview.sdf` (배경) | 24.2 × 16.2 m | 시연 |
 
 - 격자 5 cm, 높이 0.05~0.4 m 에 걸친 물체(컨베이어, 벽, 랙, 팔레트, 상자, 장식 기둥 등)를 점유로 칠함.

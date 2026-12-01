@@ -83,3 +83,13 @@ class GradeTally:
         total = sum(self.counts.values())
         body = ' / '.join(f'{GRADE_NAMES[g]} {n}' for g, n in self.counts.items())
         return f'[누적] 총 {total}개: {body}'
+
+
+def format_sorted(data: str) -> str | None:
+    """/apc/sim/sorted 'apple_0012,1,91' → '[분류] 사과 #91 → 상 레인 (밀대)'. 형식 오류면 None."""
+    try:
+        _name, grade, apple_id = data.split(',')
+        grade, apple_id = int(grade), int(apple_id)
+    except ValueError:
+        return None
+    return f'[분류] 사과 #{apple_id} → {grade_name(grade)} 레인 (밀대)'

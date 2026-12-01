@@ -1,8 +1,8 @@
-"""Gazebo Jetty 에서 apc_world 실행 + 브리지 + 사과 스포너.
+"""Gazebo Jetty 에서 apc_world 실행 + 브리지 + 사과 스포너 + 등급 레인 분류(lane_sorter).
 
 ros2 launch apc_simulation sim.launch.py               # 사과 스폰 포함
 ros2 launch apc_simulation sim.launch.py spawn_apples:=false
-ros2 launch apc_simulation sim.launch.py world:=apc_world_4lane_test.sdf headless:=true
+ros2 launch apc_simulation sim.launch.py headless:=true   # Gazebo 창 없이
 ros2 launch apc_simulation sim.launch.py world:=apc_world_v2_preview.sdf   # 미리보기 월드
 ros2 launch apc_simulation sim.launch.py apple_model:=sphere   # 단색 구 외형 (기본은 ycb)
 ros2 launch apc_simulation sim.launch.py spawn_amr:=false      # AMR 로봇 없이
@@ -27,6 +27,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from apc_simulation import amr_robot
+from apc_simulation.sort_lanes import LANES, lane_topic
 
 WORLD_NAME = 'apc_world'
 
@@ -85,6 +86,11 @@ def generate_launch_description():
             f'/world/{WORLD_NAME}/remove@ros_gz_interfaces/srv/DeleteEntity',
             # 엔티티 위치 옮기기 (apple_carrier: 로봇 위 사과가 로봇을 따라감)
             f'/world/{WORLD_NAME}/set_pose@ros_gz_interfaces/srv/SetEntityPose',
+            # 등급 레인 분류 (lane_sorter): 벨트 위 사과 위치 (Gazebo → ROS)
+            '/apc/sim/sorter_view@ros_gz_interfaces/msg/LogicalCameraImage'
+            '[gz.msgs.LogicalCameraImage',
+            # 레인 밀대 위치 명령 (ROS → Gazebo JointPositionController)
+            *[f'{lane_topic(ln)}@std_msgs/msg/Float64]gz.msgs.Double' for ln in LANES],
         ],
         remappings=[
             (belt_gz_topic, '/apc/conveyor/cmd_vel'),
@@ -98,6 +104,16 @@ def generate_launch_description():
         name='apple_spawner',
         parameters=[spawner_params, {'use_sim_time': True, 'world_name': WORLD_NAME,
                                      'apple_model': LaunchConfiguration('apple_model')}],
+        condition=IfCondition(LaunchConfiguration('spawn_apples')),
+        output='screen',
+    )
+
+    # 등급별 4레인 분류: 판정에 맞춰 레인 밀대를 밀어 사과를 등급별 통으로 (월드에 레인이 있을 때)
+    sorter = Node(
+        package='apc_simulation',
+        executable='lane_sorter',
+        name='lane_sorter',
+        parameters=[{'use_sim_time': True}],
         condition=IfCondition(LaunchConfiguration('spawn_apples')),
         output='screen',
     )
@@ -124,5 +140,6 @@ def generate_launch_description():
         OpaqueFunction(function=_gz_sim),
         bridge,
         spawner,
+        sorter,
         amr,
     ])

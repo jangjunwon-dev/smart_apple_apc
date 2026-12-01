@@ -5,7 +5,8 @@
 # 사용법:
 #   bash scripts/bench_sim.sh <월드파일> <초> [gui|headless]
 #   예) bash scripts/bench_sim.sh src/apc_simulation/worlds/apc_world.sdf 60 headless
-#       bash scripts/bench_sim.sh apc_world_4lane_test.sdf 60 gui
+#       bash scripts/bench_sim.sh apc_world_v2_preview.sdf 60 gui
+#   ※ 예전 4레인 시험 월드(apc_world_4lane_test.sdf)는 기본 월드의 실제 등급 레인으로 대체됨
 #
 # 하는 일:
 #   1. sim.launch.py 로 월드 + 브리지 + 사과 스포너 실행
@@ -161,7 +162,7 @@ if [[ "$READY" != true ]]; then
   exit 1
 fi
 
-# 4레인 시험 월드: 밀어내기 장치 왕복 순환 시작
+# (예전) 4레인 시험 월드: 밀어내기 장치 왕복 순환 시작 — /apc/bench/tick 이 있는 월드에서만
 # (gz topic -p 는 구독자 연결 전에 발행하면 메시지가 유실될 수 있음 → 순환 확인 후 재시도)
 if grep -q '/apc/bench/tick' "$WORLD_FILE"; then
   TICK_OK=false

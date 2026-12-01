@@ -101,15 +101,15 @@ EAVE_Z, RIDGE_Z = 5.1, 6.2
 COLUMN_Y = (5.3, -6.3)             # 벽 안쪽면에 붙인 기둥
 
 # 선별 라인 부속
-LINE_LEG_X = (-3.4, -2.95, -1.05, -0.6)
+LINE_LEG_X = (-3.4, -2.95, -1.62, -0.53)   # 하류 다리는 등급 레인(x -1.5~-0.55) 바깥
 LINE_LEG_Y = 0.29
-LINE_SEGMENTS = ((-3.5, -2.75), (-1.25, -0.5))   # 카메라 시야 밖 컨베이어 구간
+LINE_SEGMENTS = ((-3.5, -2.75),)   # 카메라 시야 밖 상류 구간 (하류는 실제 등급 레인·밀대 자리)
 ROLLER_X0, ROLLER_X1, ROLLER_HALF_W = -4.7, -3.5, 0.36
 CHUTE_W = 0.3
-CHUTES = [   # (중심 x, 방향 y 부호, 등급)
-    (-1.05, 1, 'special'), (-0.7, 1, 'good'),
-    (-1.05, -1, 'normal'), (-0.7, -1, 'reject'),
-]
+# 등급별 배출 슈트는 장식이 아니라 기본 월드의 실제 분류 레인(scripts/gen_sort_lanes.py)을 그대로 씀
+CHUTES: list = []
+SORT_LANES_X = (-1.52, -0.53)      # 실제 레인 4개 + 통이 차지하는 x 범위
+SORT_BIN_Y = (-1.51, -0.27)        # 슈트 시작 ~ 통 끝 y 범위
 CHUTE_IN = (0.29, 0.76)            # 컨베이어 옆 (|y|, z)
 CHUTE_OUT = (0.85, 0.45)           # 바깥 끝 (|y|, z)
 CABINET = (-4.3, -0.6, 0.6, 0.3, 1.6)   # 제어반 중심 x, y, 크기 x, y, z (입고 롤러 남쪽에 붙임)
@@ -123,7 +123,7 @@ HEADER = """<?xml version="1.0" ?>
   - apc_world.sdf 의 물리·플러그인·조명·바닥·컨베이어·카메라·apple_sink·zone_A/B/C/R 을 그대로 복사
   - 추가: 초록 에폭시 바닥(카메라 아래 x -3~-1, y ±1.2 는 기존 바닥색 + 노란 안전선),
     흰 샌드위치 패널 외벽(5 m), 철골 트러스(지붕판 없음), 입고 구역, 세척·건조 덮개, 선별 터널,
-    선별 라인 부속(다리·롤러·가이드·등급별 배출 슈트·제어반), 단열 패널 저온저장고, 출하 구역
+    선별 라인 부속(다리·롤러·가이드·제어반, 등급 레인은 기본 월드 그대로), 단열 패널 저온저장고, 출하 구역
   - 장식은 그림자 없음, 조명 추가 없음. 선별 라인 부속은 visual 만(다리·제어반만 바닥~0.5 m collision)
   - 외부 모델·텍스처는 src/apc_simulation/models/ (출처: models/ATTRIBUTION.md)
   - world name 은 apc_world 그대로 → sim.launch.py 브리지·사과 스포너 재사용
@@ -521,7 +521,7 @@ class LineParts:
 
 def add_sorting_line(b: WorldBuilder) -> tuple:
     b.comment('    <!-- 선별 라인 부속 (conveyor 모델은 그대로): 다리·프레임·가이드바·입고 롤러·'
-              '등급별 배출 슈트·제어반.')
+              '제어반 (등급 레인·밀대는 기본 월드의 실제 장치).')
     b.comment(f'         카메라 시야 x {CAM_KEEP_OUT[0]}~{CAM_KEEP_OUT[1]} '
               f'(y ±{CAM_KEEP_OUT[3]}, 바닥까지) '
               '에는 아무것도 없음. visual 만, 그림자 없음.')
@@ -584,8 +584,7 @@ def add_sorting_line(b: WorldBuilder) -> tuple:
     p.box('cabinet_hmi', (cx, cy - sy / 2 - 0.005, 1.25), (0.32, 0.01, 0.22), SCREEN_RGBA)
     p.coll('cabinet_c', cx, cy, sx, sy)
     b.visual_model('sorting_line_frame', '0 0 0', p.items)
-    xs = [c[0] for c in CHUTES]
-    return (min(xs) - CHUTE_W / 2, max(xs) + CHUTE_W / 2)
+    return SORT_LANES_X
 
 
 def add_cold_storage(b: WorldBuilder, meshes: dict) -> None:
@@ -695,7 +694,7 @@ def check_aisles(chute_x: tuple) -> list[str]:
     cx, cy, sx, sy, _ = CABINET
     cabinet = (cx - sx / 2, cx + sx / 2, cy - sy / 2, cy + sy / 2)
     roller = (ROLLER_X0, ROLLER_X1, -ROLLER_HALF_W, ROLLER_HALF_W)
-    chutes_s = (chute_x[0], chute_x[1], -CHUTE_OUT[0], -CHUTE_IN[0])
+    chutes_s = (chute_x[0], chute_x[1], SORT_BIN_Y[0], SORT_BIN_Y[1])
     zone_r = (-0.5, 0.5, -3.5, -2.5)
     door_outer = COLD_X1 + COLD_T / 2 + 0.08 + 0.05    # 문 + 레일 바깥면
     cold_east = (COLD_X1 - COLD_T / 2, door_outer, COLD_Y0, COLD_Y1)
@@ -703,7 +702,7 @@ def check_aisles(chute_x: tuple) -> list[str]:
     pal = {k: _pallet_rect(*v) for k, v in INTAKE_PALLETS.items()}
     checks = [
         ('저장고 문 바깥면 ↔ 건물 동쪽 벽', cold_east, east_wall),
-        ('비상품 쪽 배출 슈트 ↔ zone R', chutes_s, zone_r),
+        ('등급 레인 통 ↔ zone R', chutes_s, zone_r),
         ('입고 롤러 ↔ intake_1 팔레트', roller, pal['intake_1']),
         ('입고 롤러 ↔ intake_2 팔레트', roller, pal['intake_2']),
         ('입고 롤러 ↔ intake_3 팔레트', roller, pal['intake_3']),

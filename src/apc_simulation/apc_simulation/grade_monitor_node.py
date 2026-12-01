@@ -6,6 +6,7 @@
 
 출력 예:
   [판정] 사과 #91   특     지름  89.3 mm  신뢰도  76%  → 구역 A   (시뮬 68.8초)
+  [분류] 사과 #91 → 특 레인 (밀대)
   [AMR] amr_1  이동 중  사과 #91 → 구역 A  대기 작업 0개
   [운반 완료] 사과 #91 → 구역 A  (누적 4개)
   [누적] 총 12개: 특 3 / 상 4 / 보통 3 / 비상품 2      (사과 5개마다)
@@ -18,9 +19,10 @@ from apc_interfaces.msg import AmrStatus, AppleGrade
 import rclpy
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from std_msgs.msg import String
 
 from apc_simulation.monitor_format import (
-    DeliveryTracker, format_amr, format_grade, GradeTally,
+    DeliveryTracker, format_amr, format_grade, format_sorted, GradeTally,
 )
 
 
@@ -34,9 +36,15 @@ class GradeMonitorNode(Node):
         self.last_amr = None
         self.delivery = DeliveryTracker()
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
+        self.create_subscription(String, '/apc/sim/sorted', self._on_sorted, 10)
         if bool(self.get_parameter('show_amr').value):
             self.create_subscription(AmrStatus, '/apc/amr_status', self._on_amr, 10)
         print('사과 판정 결과를 기다리는 중... (Ctrl+C 로 종료)', flush=True)
+
+    def _on_sorted(self, msg: String) -> None:
+        line = format_sorted(msg.data)
+        if line:
+            print(line, flush=True)
 
     def _on_grade(self, msg: AppleGrade) -> None:
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9

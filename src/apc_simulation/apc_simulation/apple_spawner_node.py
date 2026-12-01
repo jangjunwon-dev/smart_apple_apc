@@ -5,6 +5,9 @@
   간격은 SpawnSchedule 이 sim 시간으로 계산 (/clock 받기 전에는 생성 안 함 — spawn_schedule.py 참고)
 - apple_model: 'ycb'(YCB 013_apple 3D 스캔 메시, yaw 무작위, 기본) / 'sphere'(단색 구)
 - 컨베이어 끝 아래 논리 카메라(/apc/sim/apple_sink)에 사과가 잡히면 /world/<world>/remove
+- 등급 레인으로 밀린 사과(/apc/sim/sorted, lane_sorter)는 통에 쌓아 둠: 개수·수명 계산에서 빼고
+  통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(Int32 등급) 가 오면
+  그 통에서 가장 오래된 사과 1개 삭제 (AMR 이 실어 간 것으로 연출 — apple_carrier)
 - belt_speed, spawn_period 는 실행 중 `ros2 param set` 으로 바로 변경 가능
 - mock:=true 면 Gazebo 서비스를 호출하지 않고 로그만 출력
 """
@@ -20,10 +23,11 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ros_gz_interfaces.msg import Entity, LogicalCameraImage
 from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
-from std_msgs.msg import Float64
+from std_msgs.msg import Float64, Int32, String
 
 from apc_simulation.apple_factory import (
     APPLE_MODELS, apple_sdf, names_to_remove, random_apple)
+from apc_simulation.sort_lanes import GRADE_NAMES, LaneBins
 from apc_simulation.spawn_schedule import SpawnSchedule
 
 APPLE_PREFIX = 'apple_'
@@ -48,6 +52,7 @@ class AppleSpawnerNode(Node):
         self.declare_parameter('max_apples', 6)
         self.declare_parameter('seed', -1)                 # -1 = 무작위
         self.declare_parameter('apple_model', 'ycb')       # ycb | sphere
+        self.declare_parameter('bin_capacity', 8)          # 등급 레인 통 하나에 남겨 둘 사과 수
 
         self.apple_model = str(self._p('apple_model'))
         if self.apple_model not in APPLE_MODELS:
@@ -69,8 +74,11 @@ class AppleSpawnerNode(Node):
         self.remove_cli = self.create_client(DeleteEntity, f'/world/{world}/remove')
 
         self.count = 0
-        self.alive: dict[str, float] = {}     # 이름 → 생성 시각(s)
+        self.alive: dict[str, float] = {}     # 이름 → 생성 시각(s) (벨트 위, 개수·수명 대상)
         self.removing: set[str] = set()
+        self.bins = LaneBins(capacity=int(self._p('bin_capacity')))   # 레인 통 안 사과
+        self.create_subscription(String, '/apc/sim/sorted', self._on_sorted, 10)
+        self.create_subscription(Int32, '/apc/sim/bin_take', self._on_bin_take, 10)
 
         self.create_timer(1.0, self._publish_belt_speed)
         self.create_timer(1.0, self._check_lifetime)
@@ -166,10 +174,32 @@ class AppleSpawnerNode(Node):
 
     # ---------- 삭제 ----------
     def _on_sink(self, msg: LogicalCameraImage) -> None:
-        """컨베이어 끝에서 떨어져 수거 지점 센서에 잡힌 사과 삭제."""
+        """컨베이어 끝에서 떨어져 수거 지점 센서에 잡힌 사과 삭제 (밀었는데 안 빠진 사과 포함)."""
         detected = [m.name for m in msg.model]
-        for name in names_to_remove(detected, self.alive, self.removing):
+        mine = list(self.alive) + [n for b in self.bins.bins.values() for n in b]
+        for name in names_to_remove(detected, mine, self.removing):
             self._remove(name)
+
+    # ---------- 등급 레인 통 ----------
+    def _on_sorted(self, msg: String) -> None:
+        """'사과이름,등급,apple_id' — 밀린 사과는 통에 쌓아 두고 개수·수명 계산에서 뺌."""
+        try:
+            name, grade, _ = msg.data.split(',')
+            grade = int(grade)
+        except ValueError:
+            self.get_logger().warning(f'/apc/sim/sorted 형식 오류: {msg.data!r}')
+            return
+        if name not in self.alive:
+            return
+        self.alive.pop(name)
+        for old in self.bins.add(grade, name):
+            self._remove(old, forget=True)
+
+    def _on_bin_take(self, msg: Int32) -> None:
+        name = self.bins.take(msg.data)
+        if name:
+            self.get_logger().info(f'{GRADE_NAMES.get(msg.data, msg.data)} 통에서 {name} 꺼냄 (AMR 적재)')
+            self._remove(name, forget=True)
 
     def _check_lifetime(self) -> None:
         now = self._now()
@@ -181,7 +211,10 @@ class AppleSpawnerNode(Node):
                 self.get_logger().warning(f'{name} 수명 초과 → 삭제')
                 self._remove(name)
 
-    def _remove(self, name: str) -> None:
+    def _remove(self, name: str, forget: bool = False) -> None:
+        """forget=True: 통 안 사과처럼 다시 시도하지 않을 것 (실패해도 목록에서 뺌)."""
+        if forget:
+            self.bins.discard(name)
         if name in self.removing or self.mock:
             return
         if not self.remove_cli.service_is_ready():
@@ -198,6 +231,7 @@ class AppleSpawnerNode(Node):
         res = future.result()
         if res is not None and res.success:
             self.alive.pop(name, None)
+            self.bins.discard(name)
             self.get_logger().info(f'{name} 삭제')
         else:
             self.get_logger().warning(f'{name} 삭제 실패 — 다음 위치 갱신 때 재시도')

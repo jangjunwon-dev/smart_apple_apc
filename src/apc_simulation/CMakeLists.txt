@@ -7,9 +7,9 @@ find_package(ament_cmake_python REQUIRED)
 # 파이썬 모듈(apc_simulation/) 설치
 ament_python_install_package(${PROJECT_NAME})
 
-# 노드 실행 파일 (ros2 run apc_simulation apple_spawner_node / amr_teleop / grade_monitor / apple_carrier)
+# 노드 실행 파일 (ros2 run apc_simulation apple_spawner_node / amr_teleop / grade_monitor / apple_carrier / lane_sorter)
 install(PROGRAMS scripts/apple_spawner_node scripts/amr_teleop scripts/grade_monitor
-  scripts/apple_carrier
+  scripts/apple_carrier scripts/lane_sorter
   DESTINATION lib/${PROJECT_NAME}
 )
 
@@ -40,6 +40,10 @@ if(BUILD_TESTING)
   )
   # 월드 → Nav2 지도 (시작 위치·구역이 비어 있는지, maps/ 가 최신인지)
   ament_add_pytest_test(test_nav2_map test/test_nav2_map.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+  )
+  # 등급별 4레인 분류 (레인 배치·판정↔사과 짝짓기·밀대 타이밍·통)
+  ament_add_pytest_test(test_sort_lanes test/test_sort_lanes.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
   )
   # AMR 사과 운반 연출 (로봇 위 사과·구역 더미 위치, SDF)
