@@ -66,5 +66,5 @@ def test_delivery_tracker_error_after_unload_counts():
 
 
 def test_format_sorted():
-    assert format_sorted('apple_0012,1,91') == '[분류] 사과 #91 → 상 레인 (밀대)'
+    assert format_sorted('apple_0012,1,91') == '[분류] 사과 #91 → 상 레인'
     assert format_sorted('broken') is None

@@ -1,12 +1,14 @@
-"""등급별 4레인 분류 노드 — 판정에 맞춰 레인 밀대를 밀어 사과를 등급별 통으로 보낸다.
+"""등급별 4레인 분류 노드 — 판정에 맞춰 레인 게이트를 내려 사과를 등급별 레인 벨트로 보낸다.
 
 실행: sim.launch.py (spawn_apples:=true) 에서 자동 실행. 단독: ros2 run apc_simulation lane_sorter
-- /apc/sim/sorter_view (LogicalCameraImage): 벨트 위 사과 위치 (월드 x = 카메라 x + 상대 x)
+- /apc/sim/sorter_view (LogicalCameraImage): 벨트 위 사과 위치 (월드 x = 카메라 x + 상대 x, y 그대로)
 - /apc/apple_grade: 판정 → 판정 창 안의 등급 없는 사과에 붙임 (계산은 sort_lanes.SortPlanner)
-- 사과가 레인 중심 - lead 에 오면 /apc/sorter/pusher_<레인>/cmd 에 stroke → hold 초 뒤 0.0
-- /apc/sim/sorted (std_msgs/String "사과이름,등급,apple_id"): 민 사과 → 스포너가 통 관리,
+- 사과가 게이트에 닿기 close_margin 앞에서 /apc/sorter/gate_<레인>/cmd 에 GATE_LIFT(내림),
+  사과가 벨트를 벗어나면 0.0(들림)
+- 레인 벨트 속도(lane_speed, 기본 0.15 m/s)를 1초마다 발행 → 사과가 레일 따라 천천히 통으로
+- /apc/sim/sorted (std_msgs/String "사과이름,등급,apple_id"): 분류한 사과 → 스포너가 통 관리,
   apple_carrier 가 AMR 적재 때 통에서 꺼냄, grade_monitor 가 [분류] 출력
-- mock:=true 면 Gazebo 없이 계산·로그만 (밀대 명령은 그대로 발행)
+- mock:=true 면 Gazebo 없이 계산·로그만 (명령은 그대로 발행)
 """
 from __future__ import annotations
 
@@ -20,7 +22,8 @@ from ros_gz_interfaces.msg import LogicalCameraImage
 from std_msgs.msg import Float64, String
 
 from apc_simulation.sort_lanes import (
-    apples_from_view, GRADE_NAMES, LANES, lane_topic, SORTER_CAM, SortPlanner, STROKE,
+    apples_from_view, GATE_LIFT, gate_topic, GRADE_NAMES, LANE_SPEED, lane_belt_topic, LANES,
+    SORTER_CAM, SortPlanner,
 )
 
 
@@ -28,44 +31,49 @@ class LaneSorterNode(Node):
     def __init__(self) -> None:
         super().__init__('lane_sorter')
         self.declare_parameter('mock', False)
-        self.declare_parameter('lead', 0.08)        # m, 레인 중심보다 이만큼 앞에서 밀기
-        self.declare_parameter('hold', 0.7)         # s, 밀고 있는 시간
-        self.declare_parameter('stroke', STROKE)    # m
-        self.declare_parameter('rate', 20.0)        # Hz
+        self.declare_parameter('close_margin', 0.15)   # m, 게이트에 닿기 이만큼 앞에서 내림
+        self.declare_parameter('max_hold', 4.0)        # s, 내린 게이트를 최대 이만큼 뒤 올림
+        self.declare_parameter('lane_speed', LANE_SPEED)   # m/s, 레인 벨트 (천천히)
+        self.declare_parameter('rate', 20.0)           # Hz
         p = self.get_parameter
-        self.planner = SortPlanner(lead=float(p('lead').value), hold=float(p('hold').value))
-        self.stroke = float(p('stroke').value)
+        self.planner = SortPlanner(close_margin=float(p('close_margin').value),
+                                   max_hold=float(p('max_hold').value))
         self.mock = bool(p('mock').value)
 
-        self.pushers = {ln.name: self.create_publisher(Float64, lane_topic(ln), 10)
-                        for ln in LANES}
+        self.gates = {ln.name: self.create_publisher(Float64, gate_topic(ln), 10)
+                      for ln in LANES}
+        self.lane_belts = [self.create_publisher(Float64, lane_belt_topic(ln), 10)
+                           for ln in LANES]
         self.sorted_pub = self.create_publisher(String, '/apc/sim/sorted', 10)
         self.apples: dict[str, float] = {}
         self.view_time = None
-        self.pushed = 0
+        self.diverted = 0
         self.create_subscription(LogicalCameraImage, '/apc/sim/sorter_view', self._on_view, 10)
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.create_timer(1.0 / float(p('rate').value), self._tick)
-        self.create_timer(1.0, self._retract_all_once)
-        self.retracted = False
+        self.create_timer(1.0, self._every_second)
+        self.started = False
         self.get_logger().info(
             '등급 레인 분류 시작: ' + ', '.join(f'{GRADE_NAMES[ln.grade]}(x {ln.x})' for ln in LANES)
-            + f' (lead {self.planner.lead} m, hold {self.planner.hold} s, mock={self.mock})')
+            + f' (게이트 {self.planner.close_margin} m 앞에서 내림, mock={self.mock})')
 
     def _now(self) -> float:
         return self.get_clock().now().nanoseconds * 1e-9
 
-    def _retract_all_once(self) -> None:
-        """시작할 때 밀대를 모두 원위치(0.0)로 — 구독 연결 뒤 한 번 더 보내도록 1초 타이머."""
-        if self.retracted:
-            return
-        for pub in self.pushers.values():
-            pub.publish(Float64(data=0.0))
-        self.retracted = self._now() > 2.0
+    def _every_second(self) -> None:
+        """레인 벨트 속도 반복 발행 + 시작 직후 게이트 모두 들기(구독 연결 뒤에도 닿도록 몇 번)."""
+        speed = float(self.get_parameter('lane_speed').value)
+        for pub in self.lane_belts:
+            pub.publish(Float64(data=speed))
+        if not self.started:
+            for name, pub in self.gates.items():
+                if name not in self.planner.closed:
+                    pub.publish(Float64(data=0.0))
+            self.started = self._now() > 3.0
 
     def _on_view(self, msg: LogicalCameraImage) -> None:
         self.apples = apples_from_view(
-            SORTER_CAM[0], [(m.name, m.pose.position.x) for m in msg.model])
+            SORTER_CAM[0], [(m.name, m.pose.position.x, m.pose.position.y) for m in msg.model])
         self.view_time = self._now()
 
     def _on_grade(self, msg: AppleGrade) -> None:
@@ -78,16 +86,16 @@ class LaneSorterNode(Node):
         apples = self.apples if (self.view_time and now - self.view_time < 0.5) else {}
         for ev in self.planner.update(now, apples):
             kind = ev[0]
-            if kind == 'push':
+            if kind == 'divert':
                 _, lane, name, grade, apple_id = ev
-                self.pushers[lane].publish(Float64(data=self.stroke))
+                self.gates[lane].publish(Float64(data=GATE_LIFT))
                 self.sorted_pub.publish(String(data=f'{name},{grade},{apple_id}'))
-                self.pushed += 1
+                self.diverted += 1
                 self.get_logger().info(
                     f'[분류] {name} (사과 #{apple_id}) → {GRADE_NAMES[grade]} 레인 '
-                    f'(누적 {self.pushed}개)')
-            elif kind == 'retract':
-                self.pushers[ev[1]].publish(Float64(data=0.0))
+                    f'(누적 {self.diverted}개)')
+            elif kind == 'release':
+                self.gates[ev[1]].publish(Float64(data=0.0))
             elif kind == 'drop':
                 self.get_logger().info(
                     f'판정(사과 #{ev[2]}, {GRADE_NAMES[ev[1]]})에 맞는 사과를 벨트에서 못 찾음 '

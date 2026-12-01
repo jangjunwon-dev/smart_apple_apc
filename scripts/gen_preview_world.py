@@ -103,13 +103,13 @@ COLUMN_Y = (5.3, -6.3)             # 벽 안쪽면에 붙인 기둥
 # 선별 라인 부속
 LINE_LEG_X = (-3.4, -2.95, -1.62, -0.53)   # 하류 다리는 등급 레인(x -1.5~-0.55) 바깥
 LINE_LEG_Y = 0.29
-LINE_SEGMENTS = ((-3.5, -2.75),)   # 카메라 시야 밖 상류 구간 (하류는 실제 등급 레인·밀대 자리)
+LINE_SEGMENTS = ((-3.5, -2.75),)   # 카메라 시야 밖 상류 구간 (하류는 실제 등급 레인·게이트 자리)
 ROLLER_X0, ROLLER_X1, ROLLER_HALF_W = -4.7, -3.5, 0.36
 CHUTE_W = 0.3
 # 등급별 배출 슈트는 장식이 아니라 기본 월드의 실제 분류 레인(scripts/gen_sort_lanes.py)을 그대로 씀
 CHUTES: list = []
 SORT_LANES_X = (-1.52, -0.53)      # 실제 레인 4개 + 통이 차지하는 x 범위
-SORT_BIN_Y = (-1.51, -0.27)        # 슈트 시작 ~ 통 끝 y 범위
+SORT_BIN_Y = (-1.59, -0.25)        # 레인 벨트 시작 ~ 통 끝 y 범위
 CHUTE_IN = (0.29, 0.76)            # 컨베이어 옆 (|y|, z)
 CHUTE_OUT = (0.85, 0.45)           # 바깥 끝 (|y|, z)
 CABINET = (-4.3, -0.6, 0.6, 0.3, 1.6)   # 제어반 중심 x, y, 크기 x, y, z (입고 롤러 남쪽에 붙임)
@@ -521,7 +521,7 @@ class LineParts:
 
 def add_sorting_line(b: WorldBuilder) -> tuple:
     b.comment('    <!-- 선별 라인 부속 (conveyor 모델은 그대로): 다리·프레임·가이드바·입고 롤러·'
-              '제어반 (등급 레인·밀대는 기본 월드의 실제 장치).')
+              '제어반 (등급 레인·게이트는 기본 월드의 실제 장치).')
     b.comment(f'         카메라 시야 x {CAM_KEEP_OUT[0]}~{CAM_KEEP_OUT[1]} '
               f'(y ±{CAM_KEEP_OUT[3]}, 바닥까지) '
               '에는 아무것도 없음. visual 만, 그림자 없음.')

@@ -42,7 +42,7 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_nav2_map test/test_nav2_map.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
   )
-  # 등급별 4레인 분류 (레인 배치·판정↔사과 짝짓기·밀대 타이밍·통)
+  # 등급별 4레인 분류 (레인 배치·판정↔사과 짝짓기·게이트 타이밍·통)
   ament_add_pytest_test(test_sort_lanes test/test_sort_lanes.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
   )

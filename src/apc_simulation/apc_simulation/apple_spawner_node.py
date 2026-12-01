@@ -5,7 +5,7 @@
   간격은 SpawnSchedule 이 sim 시간으로 계산 (/clock 받기 전에는 생성 안 함 — spawn_schedule.py 참고)
 - apple_model: 'ycb'(YCB 013_apple 3D 스캔 메시, yaw 무작위, 기본) / 'sphere'(단색 구)
 - 컨베이어 끝 아래 논리 카메라(/apc/sim/apple_sink)에 사과가 잡히면 /world/<world>/remove
-- 등급 레인으로 밀린 사과(/apc/sim/sorted, lane_sorter)는 통에 쌓아 둠: 개수·수명 계산에서 빼고
+- 등급 레인으로 분류된 사과(/apc/sim/sorted, lane_sorter)는 통에 쌓아 둠: 개수·수명 계산에서 빼고
   통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(Int32 등급) 가 오면
   그 통에서 가장 오래된 사과 1개 삭제 (AMR 이 실어 간 것으로 연출 — apple_carrier)
 - belt_speed, spawn_period 는 실행 중 `ros2 param set` 으로 바로 변경 가능
@@ -52,7 +52,7 @@ class AppleSpawnerNode(Node):
         self.declare_parameter('max_apples', 6)
         self.declare_parameter('seed', -1)                 # -1 = 무작위
         self.declare_parameter('apple_model', 'ycb')       # ycb | sphere
-        self.declare_parameter('bin_capacity', 8)          # 등급 레인 통 하나에 남겨 둘 사과 수
+        self.declare_parameter('bin_capacity', 6)          # 등급 레인 통 하나에 남겨 둘 사과 수
 
         self.apple_model = str(self._p('apple_model'))
         if self.apple_model not in APPLE_MODELS:
@@ -174,7 +174,7 @@ class AppleSpawnerNode(Node):
 
     # ---------- 삭제 ----------
     def _on_sink(self, msg: LogicalCameraImage) -> None:
-        """컨베이어 끝에서 떨어져 수거 지점 센서에 잡힌 사과 삭제 (밀었는데 안 빠진 사과 포함)."""
+        """컨베이어 끝에서 떨어져 수거 지점 센서에 잡힌 사과 삭제 (분류했는데 레인으로 안 빠진 사과 포함)."""
         detected = [m.name for m in msg.model]
         mine = list(self.alive) + [n for b in self.bins.bins.values() for n in b]
         for name in names_to_remove(detected, mine, self.removing):
@@ -182,7 +182,7 @@ class AppleSpawnerNode(Node):
 
     # ---------- 등급 레인 통 ----------
     def _on_sorted(self, msg: String) -> None:
-        """'사과이름,등급,apple_id' — 밀린 사과는 통에 쌓아 두고 개수·수명 계산에서 뺌."""
+        """'사과이름,등급,apple_id' — 분류된 사과는 통에 쌓아 두고 개수·수명 계산에서 뺌."""
         try:
             name, grade, _ = msg.data.split(',')
             grade = int(grade)

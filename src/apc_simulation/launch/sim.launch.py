@@ -27,7 +27,7 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 
 from apc_simulation import amr_robot
-from apc_simulation.sort_lanes import LANES, lane_topic
+from apc_simulation.sort_lanes import gate_topic, lane_belt_topic, LANES
 
 WORLD_NAME = 'apc_world'
 
@@ -89,8 +89,10 @@ def generate_launch_description():
             # 등급 레인 분류 (lane_sorter): 벨트 위 사과 위치 (Gazebo → ROS)
             '/apc/sim/sorter_view@ros_gz_interfaces/msg/LogicalCameraImage'
             '[gz.msgs.LogicalCameraImage',
-            # 레인 밀대 위치 명령 (ROS → Gazebo JointPositionController)
-            *[f'{lane_topic(ln)}@std_msgs/msg/Float64]gz.msgs.Double' for ln in LANES],
+            # 레인 게이트 높이 명령 (ROS → Gazebo JointPositionController)
+            *[f'{gate_topic(ln)}@std_msgs/msg/Float64]gz.msgs.Double' for ln in LANES],
+            # 레인 벨트 속도 (ROS → Gazebo TrackController)
+            *[f'{lane_belt_topic(ln)}@std_msgs/msg/Float64]gz.msgs.Double' for ln in LANES],
         ],
         remappings=[
             (belt_gz_topic, '/apc/conveyor/cmd_vel'),
@@ -108,7 +110,7 @@ def generate_launch_description():
         output='screen',
     )
 
-    # 등급별 4레인 분류: 판정에 맞춰 레인 밀대를 밀어 사과를 등급별 통으로 (월드에 레인이 있을 때)
+    # 등급별 4레인 분류: 판정에 맞춰 레인 게이트를 내려 사과를 등급 레인 벨트 → 통으로
     sorter = Node(
         package='apc_simulation',
         executable='lane_sorter',
