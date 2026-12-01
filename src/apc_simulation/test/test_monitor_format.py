@@ -1,5 +1,7 @@
 """monitor_format 테스트 (ROS 없이 실행)."""
-from apc_simulation.monitor_format import format_amr, format_grade, grade_name, GradeTally
+from apc_simulation.monitor_format import (
+    DeliveryTracker, format_amr, format_grade, grade_name, GradeTally,
+)
 
 
 def test_grade_names():
@@ -36,3 +38,28 @@ def test_tally():
     for g in [0, 0, 1, 2, 3, 3, 7]:
         t.add(g)
     assert t.summary() == '[누적] 총 6개: 특 2 / 상 1 / 보통 1 / 비상품 2'
+
+
+def test_format_amr_return_to_pickup():
+    assert format_amr('amr_1', 2, 0, '', 1) == '[AMR] amr_1  이동 중 → 픽업 위치  대기 작업 1개'
+
+
+def test_delivery_tracker_counts_each_unload_once():
+    d = DeliveryTracker()
+    seq = [(1, 7, 'ZONE_B'), (2, 7, 'ZONE_B'), (3, 7, 'ZONE_B'), (3, 7, 'ZONE_B'),
+           (2, 0, ''),                                   # 하역 끝 → 픽업 복귀
+           (1, 8, 'ZONE_A'), (2, 8, 'ZONE_A'), (3, 8, 'ZONE_A'),
+           (3, 9, 'ZONE_R'),                             # 다른 사과로 바로 바뀌어도 완료 처리
+           (0, 0, '')]
+    out = [d.update(*s) for s in seq]
+    done = [line for line in out if line]
+    assert done == ['[운반 완료] 사과 #7 → 구역 B  (누적 1개)',
+                    '[운반 완료] 사과 #8 → 구역 A  (누적 2개)',
+                    '[운반 완료] 사과 #9 → 구역 R  (누적 3개)']
+    assert d.delivered == 3
+
+
+def test_delivery_tracker_error_after_unload_counts():
+    d = DeliveryTracker()
+    d.update(3, 5, 'ZONE_C')
+    assert d.update(4, 0, '') == '[운반 완료] 사과 #5 → 구역 C  (누적 1개)'

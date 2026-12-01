@@ -86,7 +86,7 @@ smart_apple_apc/              (= ~/apc_ws, colcon 워크스페이스 루트)
 
 ---
 
-## 📢 팀원 공지 — 지금 상태와 실행 방법 (2026-11-23 기준)
+## 📢 팀원 공지 — 지금 상태와 실행 방법 (2026-11-30 기준)
 
 > 최근 바뀐 내용을 한곳에 모았습니다. 작업 시작 전에 한 번 읽어 주세요. (작성: 🅒 장준원)
 
@@ -97,6 +97,7 @@ smart_apple_apc/              (= ~/apc_ws, colcon 워크스페이스 루트)
 | 2 | `cd ~/apc_ws && source /opt/ros/lyrical/setup.bash && source install/setup.bash && ros2 run apc_simulation grade_monitor` | 사과 판정·AMR 상태를 **한국어로** 보기 |
 
 - 코드를 새로 받은 직후에는 터미널 1에서 `bash scripts/run_apc.sh --build` (빌드 + 실행)
+- **자동 운반(Nav2)** 은 터미널 하나면 됩니다: `bash scripts/run_apc.sh --auto` → 아래 [🤖 자동 운반](#-자동-운반-nav2--사과-판정부터-하역복귀까지)
 - 터미널 1 키보드 조종은 **그 터미널을 클릭한 상태**에서 눌러야 함. 시점 따라가기 풀기: Gazebo 창 클릭 후 `Esc`
 - 터미널 2 출력 예:
   ```
@@ -104,6 +105,26 @@ smart_apple_apc/              (= ~/apc_ws, colcon 워크스페이스 루트)
   [AMR] amr_1  이동 중  사과 #91 → 구역 A  대기 작업 0개
   [누적] 총 5개: 특 1 / 상 1 / 보통 2 / 비상품 1
   ```
+
+### 🤖 자동 운반 (Nav2) — 사과 판정부터 하역·복귀까지
+```bash
+cd ~/apc_ws && bash scripts/run_apc.sh --auto            # 기본 월드 (개발·확인용, 가벼움)
+cd ~/apc_ws && bash scripts/run_apc.sh --auto --preview  # 창고 배경 월드 (시연 녹화용)
+```
+- 사과 생성 → 카메라 판정 → AMR 이 **픽업 위치(1.0, 0)에서 적재 → 등급 구역(A/B/C/R)으로 주행 → 하역 → 픽업 위치 복귀**를 계속 반복합니다.
+- 이 터미널에는 한국어 모니터가 뜹니다 (키보드 조종은 꺼짐 — Nav2 와 같은 `/cmd_vel` 을 쓰기 때문):
+  ```
+  [판정] 사과 #12   보통   지름  80.1 mm  신뢰도  71%  → 구역 C   (시뮬 52.0초)
+  [AMR] amr_1  이동 중  사과 #12 → 구역 C  대기 작업 1개
+  [운반 완료] 사과 #12 → 구역 C  (누적 3개)
+  [AMR] amr_1  이동 중 → 픽업 위치  대기 작업 1개
+  ```
+- **Nav2 가 준비될 때까지 20~40초** 로봇이 가만히 있습니다. 그동안 들어온 사과는 대기열에 쌓였다가 차례로 운반됩니다.
+- 지도는 월드에 맞게 자동 선택 (`apc_simulation/maps/apc_world.yaml` / `apc_world_v2_preview.yaml`). AMCL 은 실측 조정값 사용.
+- **운반 연출**: 적재할 때 로봇 위 나무 쟁반에 사과가 올라가고, 주행 중 로봇을 따라 움직이며, 하역하면 **구역 바닥에 사과가 쌓입니다** (구역당 12자리, 넘치면 오래된 것부터 교체).
+  컨베이어 위 사과는 끝에서 수거되고, 로봇 위 사과는 판정된 지름과 같은 크기로 새로 만든 연출용 모델입니다(충돌 없음 → 주행·라이다에 영향 없음). 끄려면 `-- carry_apples:=false`
+- 사과는 4초마다 나오고 운반은 1건에 약 25초라 **대기 작업이 계속 늘어나는 것이 정상**입니다 (AMR 1대).
+- 안 될 때: `log/run_apc/latest.log` 에서 `ERROR` 검색. 로봇이 위치를 잃으면(엉뚱한 곳으로 감) 다시 실행하세요.
 
 ### 🎮 로봇(AMR) 키보드 조종 방법
 `bash scripts/run_apc.sh` 를 실행하면 Gazebo 가 뜬 뒤 **그 터미널이 바로 조종기**가 됩니다.
@@ -160,6 +181,7 @@ python -m colcon build --symlink-install && source install/setup.bash
 cd ~/apc_ws
 bash scripts/run_apc.sh --build        # 처음 한 번 / 코드 받은 직후: 빌드 + 실행
 bash scripts/run_apc.sh                # 기본 월드 + 실제 YOLO 판정 + 이 터미널에서 바로 키보드로 로봇 조종
+bash scripts/run_apc.sh --auto         # Nav2 자동 운반 (판정 → 구역 하역 → 복귀) + 한국어 모니터
 bash scripts/run_apc.sh --no-teleop    # 조종 없이 launch 로그를 이 터미널에 출력 (예전 방식)
 bash scripts/run_apc.sh --preview      # 창고 배경 월드 (시연용, 더 무거움)
 bash scripts/run_apc.sh --mock-vision  # YOLO 없이 무작위 등급
@@ -182,7 +204,8 @@ bash scripts/run_apc.sh --help         # 옵션 전체 (--headless, --sphere, --
 | 인자 | 기본값 | 설명 |
 |---|---|---|
 | `vision_mock` | `true` | `false` 면 YOLO(`apple_grader.pt`)로 실제 판정 |
-| `amr_mock` | `true` | `false` 면 AMR 실제 동작 (🅑 구현 후) |
+| `amr_mock` | `true` | `false` 면 Nav2 로 실제 주행 (지도·AMCL·Nav2 함께 실행, `run_apc.sh --auto`) |
+| `map` | (비움) | Nav2 지도 yaml. 비우면 `world` 와 같은 이름의 `apc_simulation/maps/*.yaml` 자동 선택 |
 | `world` | `apc_world.sdf` | `apc_world_v2_preview.sdf` 로 바꾸면 창고 배경이 있는 월드 |
 | `headless` | `false` | `true` 면 Gazebo 창 없이 실행 (카메라는 동작) |
 | `spawn_apples` | `true` | `false` 면 사과를 만들지 않음 |
@@ -210,6 +233,9 @@ bash scripts/run_apc.sh --help         # 옵션 전체 (--headless, --sphere, --
 | #32 | 4레인 시험 월드 재생성, 로봇 시작 위치 기본값 한곳(`amr_robot.py`)으로 | |
 | #33 | (🅐) `logs/` git 추적 해제, 판정 구역 25~75%·투표 6프레임, 🅐 로드맵 체크 | `git pull` 막히던 문제 해결 |
 | #34 | 판정·AMR 상태 한국어 모니터 `grade_monitor` | 위 "빠른 실행" 터미널 2 |
+| #36·#38 | 월드에서 Nav2 지도 자동 생성(`maps/`), 기본 월드에 AMCL 기준물(회색 기둥·벽) | 위치 오차 최대 25.7 → 6~10 cm |
+| #39 | (🅑) Nav2 운반: 픽업 → 구역 하역 → 픽업 복귀 반복, Nav2 준비 전 작업 대기 | `apc_amr/launch/nav2.launch.py` |
+| 이번 | `run_apc.sh --auto` 전체 자동 운반 통합, 배경 월드 지원, 모니터에 `[운반 완료]` 누적 | 위 🤖 자동 운반 |
 
 ### 6. 1단계(인터페이스 확정, ~11/24) 남은 것
 - **등급 기준값** — 구현 완료(#29). 최종 등급 = (YOLO 품질 등급, 지름 크기 등급) 중 낮은 쪽, 크기 특 ≥ 89 / 상 ≥ 83 / 보통 ≥ 76 / 비상품 < 76 mm.

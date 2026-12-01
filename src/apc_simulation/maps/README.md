@@ -12,7 +12,9 @@
   - `apc_amr/config/zones.yaml` 의 구역 좌표를 Nav2 목표로 그대로 쓸 수 있음
 - 테스트(`test/test_nav2_map.py`)가 로봇 시작 위치·구역 중심이 비어 있는지, 지도가 월드와 같은지 검사합니다.
 
-## Nav2 에서 쓰기 (🅑)
+## Nav2 에서 쓰기
+가장 쉬운 방법: `bash scripts/run_apc.sh --auto` (배경 월드는 `--auto --preview`) — 월드에 맞는 지도를 자동으로 고름.
+지도만 따로 띄워 시험할 때:
 ```bash
 source /opt/ros/lyrical/setup.bash && source ~/apc_ws/install/setup.bash
 MAP=$(ros2 pkg prefix apc_simulation)/share/apc_simulation/maps/apc_world.yaml
@@ -39,7 +41,7 @@ SLAM(`slam_toolbox`)으로 직접 만든 지도와 비교하거나 예비용으�
     → 이후 기본 월드에 기준물(기둥·벽, `nav_*`)을 추가함. 지도 기준 맞는 빔 수: 시작 16→39, zone 앞 0→66~108
   - nav2 기본 AMCL 은 스캔을 덜 믿고 오도메트리 잡음을 크게 잡음
   - Gazebo TB3 제자리 회전 시 바퀴 미끄러짐 (/odom 90° 인데 실제 약 86°)
-- 참고 조정값 (스크래치에서 시험, 🅑 Nav2 params 에 반영할지 판단): `alpha1~4 0.05`, `z_hit 0.9`, `z_rand 0.1`, `sigma_hit 0.05`,
+- 조정값 (`apc_amr/launch/nav2.launch.py` 에 반영됨 — `run_apc.sh --auto` 가 사용): `alpha1~4 0.05`, `z_hit 0.9`, `z_rand 0.1`, `sigma_hit 0.05`,
   `max_beams 180`, `laser_max_range 3.5`, `update_min_d 0.1`, `update_min_a 0.1`
 - 작은 차이 (영향 작음): 4~5 cm 다리·기둥은 지도에서 10 cm 로 보임, 랙 위 상자 바닥(0.144 m)이 라이다 높이(약 0.142 m)와 거의 같아 라이다는 상자 아래 팔레트에 맞음
 

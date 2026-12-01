@@ -14,8 +14,9 @@ WORLDS = os.path.join(PKG, 'worlds')
 MODELS = os.path.join(PKG, 'models')
 MAPS = os.path.join(PKG, 'maps')
 
-# 로봇 시작 위치(amr_robot.py)와 구역 중심(apc_amr/config/zones.yaml)은 비어 있어야 함
+# 로봇 시작 위치(amr_robot.py), 픽업 위치·구역 중심(apc_amr/config/zones.yaml)은 비어 있어야 함
 START = (1.5, 0.0)
+PICKUP = (1.0, 0.0)
 ZONES = [(4.0, 2.0), (4.0, 0.0), (4.0, -2.0), (0.0, -3.0)]
 
 
@@ -54,7 +55,7 @@ def world_grid(request):
 
 def test_start_and_zones_are_free(world_grid):
     name, g = world_grid
-    for x, y in [START, *ZONES]:
+    for x, y in [START, PICKUP, *ZONES]:
         assert not g.is_occupied(x, y), f'{name}: ({x}, {y}) 가 막혀 있음'
     # 로봇(반경 약 0.22 m)이 시작 위치에서 들어갈 자리
     for dx in (-0.25, 0.25):
