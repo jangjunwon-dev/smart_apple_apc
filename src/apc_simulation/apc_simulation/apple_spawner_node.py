@@ -6,8 +6,9 @@
 - apple_model: 'ycb'(YCB 013_apple 3D 스캔 메시, yaw 무작위, 기본) / 'sphere'(단색 구)
 - 컨베이어 끝 아래 논리 카메라(/apc/sim/apple_sink)에 사과가 잡히면 /world/<world>/remove
 - 등급 레인으로 분류된 사과(/apc/sim/sorted, lane_sorter)는 통에 쌓아 둠: 개수·수명 계산에서 빼고
-  통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(Int32 등급) 가 오면
-  그 통에서 가장 오래된 사과 1개 삭제 (AMR 이 실어 간 것으로 연출 — apple_carrier)
+  통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(String "등급,최대개수") 가 오면
+  그 통에서 오래된 순으로 사과를 삭제하고 /apc/sim/bin_taken(String "등급;반지름,반지름,...") 으로
+  꺼낸 사과 크기를 알림 (AMR 이 실어 간 것으로 연출 — apple_carrier)
 - belt_speed, spawn_period 는 실행 중 `ros2 param set` 으로 바로 변경 가능
 - mock:=true 면 Gazebo 서비스를 호출하지 않고 로그만 출력
 """
@@ -23,7 +24,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from ros_gz_interfaces.msg import Entity, LogicalCameraImage
 from ros_gz_interfaces.srv import DeleteEntity, SpawnEntity
-from std_msgs.msg import Float64, Int32, String
+from std_msgs.msg import Float64, String
 
 from apc_simulation.apple_factory import (
     APPLE_MODELS, apple_sdf, names_to_remove, random_apple)
@@ -78,7 +79,9 @@ class AppleSpawnerNode(Node):
         self.removing: set[str] = set()
         self.bins = LaneBins(capacity=int(self._p('bin_capacity')))   # 레인 통 안 사과
         self.create_subscription(String, '/apc/sim/sorted', self._on_sorted, 10)
-        self.create_subscription(Int32, '/apc/sim/bin_take', self._on_bin_take, 10)
+        self.create_subscription(String, '/apc/sim/bin_take', self._on_bin_take, 10)
+        self.taken_pub = self.create_publisher(String, '/apc/sim/bin_taken', 10)
+        self.radius_by_name: dict[str, float] = {}    # 통 연출용 사과 크기
 
         self.create_timer(1.0, self._publish_belt_speed)
         self.create_timer(1.0, self._check_lifetime)
@@ -161,6 +164,9 @@ class AppleSpawnerNode(Node):
         req.entity_factory.pose.position.z = float(self._p('belt_top_z')) + spec.radius + 0.005
         req.entity_factory.relative_to = 'world'
         self.alive[name] = now
+        self.radius_by_name[name] = spec.radius
+        if len(self.radius_by_name) > 300:                       # 오래된 기록 정리
+            self.radius_by_name.pop(next(iter(self.radius_by_name)))
         future = self.spawn_cli.call_async(req)
         future.add_done_callback(lambda f, n=name, d=desc: self._on_spawned(f, n, d))
 
@@ -195,10 +201,20 @@ class AppleSpawnerNode(Node):
         for old in self.bins.add(grade, name):
             self._remove(old, forget=True)
 
-    def _on_bin_take(self, msg: Int32) -> None:
-        name = self.bins.take(msg.data)
-        if name:
-            self.get_logger().info(f'{GRADE_NAMES.get(msg.data, msg.data)} 통에서 {name} 꺼냄 (AMR 적재)')
+    def _on_bin_take(self, msg: String) -> None:
+        """'등급,최대개수' → 그 통에서 오래된 순으로 꺼내 삭제, 꺼낸 사과 반지름을 bin_taken 으로."""
+        try:
+            grade, n = (int(v) for v in msg.data.split(','))
+        except ValueError:
+            self.get_logger().warning(f'/apc/sim/bin_take 형식 오류: {msg.data!r}')
+            return
+        names = self.bins.take_many(grade, n)
+        radii = [self.radius_by_name.pop(name, 0.04) for name in names]
+        self.taken_pub.publish(String(data=f'{grade};' + ','.join(f'{r:.3f}' for r in radii)))
+        if names:
+            self.get_logger().info(
+                f'{GRADE_NAMES.get(grade, grade)} 통에서 {len(names)}개 꺼냄 (AMR 적재): {names}')
+        for name in names:
             self._remove(name, forget=True)
 
     def _check_lifetime(self) -> None:

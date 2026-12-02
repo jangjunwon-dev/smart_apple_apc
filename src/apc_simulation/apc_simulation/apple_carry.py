@@ -2,8 +2,8 @@
 
 실제 사과는 컨베이어 끝에서 수거되고(apple_spawner), AMR 은 판정 결과만 받아 주행한다.
 화면에서 운반이 보이도록 apple_carrier_node 가
-  - 적재(LOADING) 때 로봇 위에 쟁반 + 같은 크기의 사과(load 모델)를 만들고 로봇을 따라 움직이고
-  - 하역(UNLOADING) 때 load 를 지우고 구역 바닥 더미 자리에 사과를 놓는다.
+  - 적재(LOADING) 때 로봇 위에 쟁반 + 통에서 꺼낸 사과들(최대 6개, load 모델)을 만들고 로봇을 따라 움직이고
+  - 하역(UNLOADING) 때 load 를 지우고 구역 바닥 더미 자리에 사과들을 놓는다.
 충돌(collision)은 없다 → 로봇 주행·물리에 영향 없음 (시각 연출 전용).
 
 높이 주의: TurtleBot3 Waffle 라이다(gpu_lidar)는 바닥에서 약 0.13 m 평면을 보고 visual 도 맞는다.
@@ -27,6 +27,11 @@ PILE_COLS = 4                         # 더미: 진행 방향에 수직으로 4�
 PILE_ROWS = 3                         # 진행 방향으로 3줄 → 구역당 12자리
 PILE_SPACING = 0.11                   # m, 사과 지름 최대 약 0.098
 PILE_START = 0.22                     # m, 구역 중심에서 첫 줄까지 (로봇이 서는 중심은 비움)
+
+# 쟁반 위 사과 자리 (쟁반 중심 기준 x, y, 층): 1층 2×2, 2층 2개 — 일괄 운반 최대 6개
+LOAD_SLOTS = ((0.05, 0.05, 0), (0.05, -0.05, 0), (-0.05, 0.05, 0), (-0.05, -0.05, 0),
+              (0.0, 0.045, 1), (0.0, -0.045, 1))
+LAYER_DZ = 0.085                      # 2층 높이 (사과 지름보다 약간 작게 → 1층 사과 사이에 얹힘)
 
 DEFAULT_RADIUS = 0.04
 RADIUS_RANGE = (0.03, 0.05)
@@ -69,20 +74,22 @@ def pile_slot(zone_xy: tuple[float, float], pickup_xy: tuple[float, float],
             math.atan2(uy, ux))
 
 
-def _apple_visual(radius: float, apple_model: str, z_bottom: float, yaw: float = 0.0) -> str:
+def _apple_visual(radius: float, apple_model: str, z_bottom: float, yaw: float = 0.0,
+                  xy: tuple[float, float] = (0.0, 0.0), name: str = 'apple') -> str:
     """바닥이 z_bottom 에 닿는 사과 visual (ycb 메시는 바닥 -r 로 정규화됨)."""
     if apple_model not in APPLE_MODELS:
         raise ValueError(f'알 수 없는 apple_model: {apple_model!r} (가능: {APPLE_MODELS})')
     z = z_bottom + radius
+    pose = f'{xy[0]:.4f} {xy[1]:.4f} {z:.4f} 0 0 {yaw:.4f}'
     if apple_model == 'sphere':
         rgb = ' '.join(f'{c:.3f}' for c in APPLE_RGB)
-        return f"""<visual name="apple">
-        <pose>0 0 {z:.4f} 0 0 {yaw:.4f}</pose>
+        return f"""<visual name="{name}">
+        <pose>{pose}</pose>
         <geometry><sphere><radius>{radius:.4f}</radius></sphere></geometry>
         <material><ambient>{rgb} 1</ambient><diffuse>{rgb} 1</diffuse></material>
       </visual>"""
-    return f"""<visual name="apple">
-        <pose>0 0 {z:.4f} 0 0 {yaw:.4f}</pose>
+    return f"""<visual name="{name}">
+        <pose>{pose}</pose>
         <geometry>
           <mesh><uri>{YCB_MESH_URI}</uri>
             <scale>{radius:.4f} {radius:.4f} {radius:.4f}</scale></mesh>
@@ -109,8 +116,11 @@ def _model(name: str, static: bool, visuals: str) -> str:
 """
 
 
-def load_sdf(name: str, radius: float, apple_model: str = 'ycb') -> str:
-    """로봇 위 쟁반 + 사과 (로봇을 따라 움직이는 모델)."""
+def load_sdf(name: str, radii, apple_model: str = 'ycb') -> str:
+    """로봇 위 쟁반 + 사과들 (로봇을 따라 움직이는 모델). radii: 반지름 하나 또는 목록(최대 6개 표시)."""
+    if isinstance(radii, (int, float)):
+        radii = [radii]
+    radii = list(radii)[:len(LOAD_SLOTS)] or [DEFAULT_RADIUS]
     sx, sy, sz = TRAY_SIZE
     rgb = ' '.join(f'{c:.3f}' for c in TRAY_RGB)
     tray = f"""<visual name="tray">
@@ -119,7 +129,13 @@ def load_sdf(name: str, radius: float, apple_model: str = 'ycb') -> str:
         <material><ambient>{rgb} 1</ambient><diffuse>{rgb} 1</diffuse></material>
       </visual>
       """
-    return _model(name, False, tray + _apple_visual(radius, apple_model, TRAY_Z + sz))
+    apples = ''
+    for i, (r, (dx, dy, layer)) in enumerate(zip(radii, LOAD_SLOTS)):
+        if len(radii) == 1:
+            dx = dy = 0.0                                    # 1개면 쟁반 가운데
+        apples += _apple_visual(r, apple_model, TRAY_Z + sz + layer * LAYER_DZ, i * 1.3,
+                                (dx, dy), f'apple_{i}') + '\n      '
+    return _model(name, False, tray + apples)
 
 
 def pile_apple_sdf(name: str, radius: float, apple_model: str = 'ycb',

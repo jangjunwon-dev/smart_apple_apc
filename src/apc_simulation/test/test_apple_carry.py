@@ -64,3 +64,18 @@ def test_sdf_has_no_collision_and_heights_clear_lidar(model):
 def test_unknown_model_rejected():
     with pytest.raises(ValueError):
         load_sdf('x', 0.04, 'cube')
+
+
+def test_load_sdf_many_apples_on_tray():
+    from apc_simulation.apple_carry import LOAD_SLOTS, TRAY_SIZE
+    root = ET.fromstring(load_sdf('amr_load_9', [0.04, 0.045, 0.049, 0.035, 0.04, 0.042, 0.04]))
+    apples = [v for v in root.iter('visual') if v.get('name').startswith('apple_')]
+    assert len(apples) == len(LOAD_SLOTS) == 6                # 7개 줘도 6개까지만
+    poses = [list(map(float, v.find('pose').text.split())) for v in apples]
+    for x, y, *_ in poses:
+        assert abs(x) + 0.049 <= TRAY_SIZE[0] / 2 + 0.01
+        assert abs(y) + 0.049 <= TRAY_SIZE[1] / 2 + 0.01
+    assert max(p[2] for p in poses[4:]) > max(p[2] for p in poses[:4])   # 2층이 위
+    one = ET.fromstring(load_sdf('amr_load_1', 0.04))
+    (only,) = [v for v in one.iter('visual') if v.get('name').startswith('apple_')]
+    assert only.find('pose').text.split()[:2] == ['0.0000', '0.0000']   # 1개면 가운데

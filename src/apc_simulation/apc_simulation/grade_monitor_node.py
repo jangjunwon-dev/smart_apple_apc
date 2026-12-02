@@ -22,7 +22,7 @@ from rclpy.node import Node
 from std_msgs.msg import String
 
 from apc_simulation.monitor_format import (
-    DeliveryTracker, format_amr, format_grade, format_sorted, GradeTally,
+    DeliveryTracker, format_amr, format_grade, format_sorted, GradeTally, taken_count,
 )
 
 
@@ -37,9 +37,18 @@ class GradeMonitorNode(Node):
         self.delivery = DeliveryTracker()
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.create_subscription(String, '/apc/sim/sorted', self._on_sorted, 10)
+        self.create_subscription(String, '/apc/sim/bin_taken', self._on_taken, 10)
+        self.load_count = 1                                # 최근 적재 개수 (일괄 운반)
+        self.last_state = None
         if bool(self.get_parameter('show_amr').value):
             self.create_subscription(AmrStatus, '/apc/amr_status', self._on_amr, 10)
         print('사과 판정 결과를 기다리는 중... (Ctrl+C 로 종료)', flush=True)
+
+    def _on_taken(self, msg: String) -> None:
+        n = taken_count(msg.data)
+        self.load_count = max(1, n)
+        if n > 1:
+            print(f'[적재] 등급 통에서 사과 {n}개를 한 번에 실음', flush=True)
 
     def _on_sorted(self, msg: String) -> None:
         line = format_sorted(msg.data)
@@ -58,7 +67,11 @@ class GradeMonitorNode(Node):
     def _on_amr(self, msg: AmrStatus) -> None:
         line = format_amr(msg.robot_id, msg.state, msg.current_apple_id, msg.target_zone,
                           msg.queue_length)
-        done = self.delivery.update(msg.state, msg.current_apple_id, msg.target_zone)
+        if msg.state == 1 and self.last_state != 1:          # 새 적재 시작 → 개수는 bin_taken 으로
+            self.load_count = 1
+        self.last_state = msg.state
+        done = self.delivery.update(msg.state, msg.current_apple_id, msg.target_zone,
+                                    self.load_count)
         if done:
             print(done, flush=True)
         if line != self.last_amr:                         # 1 Hz 반복 발행은 바뀔 때만 출력

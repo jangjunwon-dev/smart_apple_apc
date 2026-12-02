@@ -5,9 +5,11 @@
 
 - /apc/apple_grade 의 지름으로 사과 크기를 기억
 - /apc/amr_status
-    LOADING(1)   → 그 등급 레인 통에서 사과 1개를 빼고(/apc/sim/bin_take → 스포너가 삭제)
-                   로봇 위에 쟁반 + 사과(amr_load_<id>) 생성, 이후 rate Hz 로 로봇 위치를 따라감
-    UNLOADING(3) → amr_load 삭제, 구역 더미 자리(pile_<구역>_<n>)에 사과 생성 (구역당 12자리, 넘치면 오래된 것 교체)
+    LOADING(1)   → 그 등급 레인 통에서 사과를 최대 batch_max 개 꺼내고(/apc/sim/bin_take "등급,개수"
+                   → 스포너가 삭제하고 /apc/sim/bin_taken 으로 크기 알림) 로봇 위에 쟁반 + 같은 수·크기의
+                   사과(amr_load_<id>) 생성, 이후 rate Hz 로 로봇 위치를 따라감. 통이 비었으면 판정 사과 1개
+    UNLOADING(3) → amr_load 삭제, 실었던 사과 수만큼 구역 더미 자리(pile_<구역>_<n>)에 생성
+                   (구역당 12자리, 넘치면 오래된 것 교체)
 - 로봇 위치: TF map → base_footprint (Nav2 AMCL 추정, 지도 좌표 = 월드 좌표)
   map 이 없으면 odom → base_footprint + 시작 위치(amr_robot.py)
 - 모든 모델은 충돌 없음 → 주행·라이다·지도에 영향 없음. 실제 사과(apple_*)는 기존대로 컨베이어 끝에서 수거
@@ -26,7 +28,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import DeleteEntity, SetEntityPose, SpawnEntity
-from std_msgs.msg import Int32
+from std_msgs.msg import String
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
 
@@ -61,10 +63,13 @@ class AppleCarrierNode(Node):
         self.declare_parameter('map_frame', 'map')
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_footprint')
+        self.declare_parameter('batch_max', 0)                # 0 = zones.yaml 의 batch_max (없으면 1)
 
         world = self.get_parameter('world_name').value
         self.apple_model = str(self.get_parameter('apple_model').value)
-        self.zones, self.pickup = self._load_zones(str(self.get_parameter('zones_file').value))
+        self.zones, self.pickup, zones_batch = self._load_zones(
+            str(self.get_parameter('zones_file').value))
+        self.batch_max = int(self.get_parameter('batch_max').value) or zones_batch
 
         self.spawn_cli = self.create_client(SpawnEntity, f'/world/{world}/create')
         self.remove_cli = self.create_client(DeleteEntity, f'/world/{world}/remove')
@@ -74,7 +79,10 @@ class AppleCarrierNode(Node):
 
         self.radius: dict[int, float] = {}                   # apple_id → 반지름 (최근 200개)
         self.grade: dict[int, int] = {}                      # apple_id → 등급
-        self.take_pub = self.create_publisher(Int32, '/apc/sim/bin_take', 10)
+        self.take_pub = self.create_publisher(String, '/apc/sim/bin_take', 10)
+        self.create_subscription(String, '/apc/sim/bin_taken', self._on_taken, 10)
+        self.pending_load = None                             # (apple, 등급, 요청 시각) 통 응답 대기
+        self.load_radii: list[float] = []
         self.load_name: str | None = None                    # 로봇 위 모델 이름
         self.load_apple = 0
         self.pose_pending = False
@@ -95,7 +103,7 @@ class AppleCarrierNode(Node):
         pickup = (1.0, 0.0)
         if not path or not os.path.isfile(path):
             self.get_logger().warning(f'zones.yaml 을 못 찾아 기본 좌표 사용: {path!r}')
-            return zones, pickup
+            return zones, pickup, 1
         with open(path, encoding='utf-8') as f:
             params = yaml.safe_load(f)['task_manager_node']['ros__parameters']
         for key, value in params.items():
@@ -103,7 +111,8 @@ class AppleCarrierNode(Node):
                 zones[key[len('zone_'):-len('_xy')]] = (float(value[0]), float(value[1]))
         if 'pickup_xy' in params:
             pickup = (float(params['pickup_xy'][0]), float(params['pickup_xy'][1]))
-        return zones, pickup
+        batch = int(params.get('batch_max') or params.get('batch_size') or 1)
+        return zones, pickup, batch
 
     # ---------- 구독 ----------
     def _on_grade(self, msg: AppleGrade) -> None:
@@ -129,17 +138,45 @@ class AppleCarrierNode(Node):
     def _start_load(self, apple: int) -> None:
         if self.load_name:                                    # 하역을 놓친 이전 사과 정리
             self._remove(self.load_name)
-        if apple in self.grade:                               # 레인 통에서 1개 꺼냄 (비었으면 무시)
-            self.take_pub.publish(Int32(data=int(self.grade[apple])))
+            self.load_name = None
+        if apple in self.grade:                               # 그 등급 통에서 꺼내 달라고 요청
+            grade = int(self.grade[apple])
+            self.pending_load = (apple, grade, self._now())
+            self.take_pub.publish(String(data=f'{grade},{max(1, self.batch_max)}'))
+        else:                                                 # 등급 모름 → 판정 사과 1개만
+            self._spawn_load(apple, [])
+
+    def _on_taken(self, msg: String) -> None:
+        """'등급;r1,r2,...' — 통에서 꺼낸 사과 크기. 기다리던 적재면 그 수·크기로 로봇 위에 표시."""
+        if not self.pending_load:
+            return
+        apple, grade, _ = self.pending_load
+        head, _, tail = msg.data.partition(';')
+        if head.strip() != str(grade):
+            return
+        radii = [float(v) for v in tail.split(',') if v.strip()]
+        self.pending_load = None
+        self._spawn_load(apple, radii)
+
+    def _spawn_load(self, apple: int, radii: list[float]) -> None:
+        if not radii:                                         # 통이 비었거나 응답 없음
+            radii = [self.radius.get(apple, radius_from_diameter(0))]
+        self.load_radii = radii
         pose = self._robot_pose()
         x, y, yaw = load_pose(*pose) if pose else (*self.pickup, 0.0)
         self.load_name = f'amr_load_{apple}'
         self.load_apple = apple
-        r = self.radius.get(apple, radius_from_diameter(0))
-        self._spawn(self.load_name, load_sdf(self.load_name, r, self.apple_model), x, y, yaw)
-        self.get_logger().info(f'적재 연출: 사과 #{apple} 를 로봇 위에')
+        self._spawn(self.load_name, load_sdf(self.load_name, radii, self.apple_model), x, y, yaw)
+        self.get_logger().info(f'적재 연출: 사과 {len(radii)}개를 로봇 위에 (사과 #{apple})')
+
+    def _now(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
 
     def _follow(self) -> None:
+        if self.pending_load and self._now() - self.pending_load[2] > 1.5:   # 스포너 응답 없음
+            apple = self.pending_load[0]
+            self.pending_load = None
+            self._spawn_load(apple, [])
         if not self.load_name or self.pose_pending or not self.pose_cli.service_is_ready():
             return
         pose = self._robot_pose()
@@ -159,24 +196,30 @@ class AppleCarrierNode(Node):
 
     # ---------- 하역 ----------
     def _unload(self, apple: int, zone: str) -> None:
+        if self.pending_load:                                 # 응답 전에 하역 → 판정 사과 1개로
+            self.pending_load = None
+            self.load_radii = []
+        radii = self.load_radii or [self.radius.get(apple, radius_from_diameter(0))]
+        self.load_radii = []
         if self.load_name:
             self._remove(self.load_name)
             self.load_name = None
         if zone not in self.zones:
             self.get_logger().warning(f'알 수 없는 구역 {zone!r} — 더미 연출 건너뜀')
             return
-        n = self.pile_count[zone]
-        self.pile_count[zone] += 1
-        slot_key = f'{zone}_{n % (PILE_COLS * PILE_ROWS)}'
-        old = self.pile_names.pop(slot_key, None)
-        if old:                                               # 자리가 다 차면 오래된 사과 교체
-            self._remove(old)
-        x, y, _ = pile_slot(self.zones[zone], self.pickup, n)
-        name = f'pile_{zone.removeprefix("ZONE_")}_{n:03d}'
-        self.pile_names[slot_key] = name
-        r = self.radius.get(apple, radius_from_diameter(0))
-        self._spawn(name, pile_apple_sdf(name, r, self.apple_model, n * 2.4), x, y, 0.0)
-        self.get_logger().info(f'하역 연출: 사과 #{apple} → {zone} 더미 {n + 1}번째')
+        for r in radii:
+            n = self.pile_count[zone]
+            self.pile_count[zone] += 1
+            slot_key = f'{zone}_{n % (PILE_COLS * PILE_ROWS)}'
+            old = self.pile_names.pop(slot_key, None)
+            if old:                                           # 자리가 다 차면 오래된 사과 교체
+                self._remove(old)
+            x, y, _ = pile_slot(self.zones[zone], self.pickup, n)
+            name = f'pile_{zone.removeprefix("ZONE_")}_{n:03d}'
+            self.pile_names[slot_key] = name
+            self._spawn(name, pile_apple_sdf(name, r, self.apple_model, n * 2.4), x, y, 0.0)
+        self.get_logger().info(
+            f'하역 연출: 사과 {len(radii)}개 → {zone} 더미 (누적 {self.pile_count[zone]}개)')
 
     # ---------- 공통 ----------
     def _robot_pose(self) -> tuple[float, float, float] | None:

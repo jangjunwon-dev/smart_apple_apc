@@ -181,6 +181,13 @@ class LaneBins:
         b = self.bins.get(grade) or []
         return b.pop(0) if b else None
 
+    def take_many(self, grade: int, n: int) -> list[str]:
+        """오래된 순으로 최대 n 개 꺼냄 (AMR 일괄 적재)."""
+        b = self.bins.get(grade) or []
+        out = b[:max(0, n)]
+        del b[:len(out)]
+        return out
+
     def discard(self, name: str) -> None:
         for b in self.bins.values():
             if name in b:

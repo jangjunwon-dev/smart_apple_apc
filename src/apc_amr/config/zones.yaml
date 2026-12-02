@@ -1,13 +1,28 @@
 # 등급별 적재 구역 좌표 (map 좌표계, m)
-# 기본 월드에서 컨베이어 끝(x=-0.5) 앞에서 픽업하고 하역 후 같은 위치로 복귀한다.
+# 컨베이어 끝 등급 레인 통 앞(pickup_<구역>_xy)에서 같은 등급 사과를 모아 한 번에 싣고 구역에 하역한다.
+# 하역 뒤 바로 실을 묶음이 없으면 대기 위치(pickup_xy)로 돌아간다.
+# 구역별 pickup 을 지우고 batch_size: 1 로 두면 예전처럼 pickup_xy 에서 1개씩 운반.
 task_manager_node:
   ros__parameters:
     robot_id: amr_1
     mock_travel_sec: 5.0
-    pickup_xy: [1.0, 0.0]
+    pickup_xy: [1.0, 0.0]          # 대기 위치
     pickup_yaw: 3.141592653589793  # 컨베이어 방향(-x), rad
-    loading_sec: 1.0
-    unloading_sec: 1.0
+    loading_sec: 1.0               # 사과 1개당 (묶음이면 개수만큼)
+    unloading_sec: 1.0             # 사과 1개당
+    # 일괄 운반: 같은 등급 3개가 모이면 출발, 안 모여도 가장 오래된 사과가 60초(시뮬) 기다리면 출발
+    batch_size: 3
+    batch_max: 6                   # 한 번에 최대 (레인 통 용량과 같음)
+    batch_timeout_sec: 60.0
+    # 등급 레인 통 앞 (apc_simulation sort_lanes.py 레인 x, 통 끝 y -1.58 에서 약 0.47 m) — 통을 바라봄(+y)
+    pickup_ZONE_A_xy: [-1.40, -2.05]   # 특 통
+    pickup_ZONE_A_yaw: 1.5707963267948966
+    pickup_ZONE_B_xy: [-1.15, -2.05]   # 상 통
+    pickup_ZONE_B_yaw: 1.5707963267948966
+    pickup_ZONE_C_xy: [-0.90, -2.05]   # 보통 통
+    pickup_ZONE_C_yaw: 1.5707963267948966
+    pickup_ZONE_R_xy: [-0.65, -2.05]   # 비상품 통
+    pickup_ZONE_R_yaw: 1.5707963267948966
     zone_ZONE_A_xy: [4.0, 2.0]    # 특
     zone_ZONE_B_xy: [4.0, 0.0]    # 상
     zone_ZONE_C_xy: [4.0, -2.0]   # 보통

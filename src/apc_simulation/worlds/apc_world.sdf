@@ -525,7 +525,7 @@
         <collision name="c"><geometry><box><size>0.3 0.3 1.2</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.3 0.3 1.2</size></box></geometry>
           <material><ambient>0.6 0.6 0.58 1</ambient><diffuse>0.6 0.6 0.58 1</diffuse></material></visual></link></model>
-    <model name="nav_pillar_4"><static>true</static><pose>-1.8 -2.1 0.6 0 0 0</pose>
+    <model name="nav_pillar_4"><static>true</static><pose>-2.3 -2.4 0.6 0 0 0</pose>
       <link name="l">
         <collision name="c"><geometry><box><size>0.3 0.3 1.2</size></box></geometry></collision>
         <visual name="v"><geometry><box><size>0.3 0.3 1.2</size></box></geometry>
