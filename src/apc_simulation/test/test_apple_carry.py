@@ -79,3 +79,11 @@ def test_load_sdf_many_apples_on_tray():
     one = ET.fromstring(load_sdf('amr_load_1', 0.04))
     (only,) = [v for v in one.iter('visual') if v.get('name').startswith('apple_')]
     assert only.find('pose').text.split()[:2] == ['0.0000', '0.0000']   # 1개면 가운데
+
+
+def test_batch_ids_matches_amr_batch():
+    from apc_simulation.apple_carry import batch_ids
+    assert batch_ids([12, 20, 83, 98, 168], 98) == [12, 20, 83, 98]   # 뒤에 들어온 168 은 다음 묶음
+    assert batch_ids([3], 3) == [3]
+    assert batch_ids([1, 2, 3, 4, 5, 6, 7], 7, max_n=6) == [2, 3, 4, 5, 6, 7]
+    assert batch_ids([5, 6], 9) == [9]                                   # 목록에 없으면 그 사과만

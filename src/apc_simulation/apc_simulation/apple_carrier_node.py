@@ -5,9 +5,10 @@
 
 - /apc/apple_grade 의 지름으로 사과 크기를 기억
 - /apc/amr_status
-    LOADING(1)   → 그 등급 레인 통에서 사과를 최대 batch_max 개 꺼내고(/apc/sim/bin_take "등급,개수"
-                   → 스포너가 삭제하고 /apc/sim/bin_taken 으로 크기 알림) 로봇 위에 쟁반 + 같은 수·크기의
-                   사과(amr_load_<id>) 생성, 이후 rate Hz 로 로봇 위치를 따라감. 통이 비었으면 판정 사과 1개
+    LOADING(1)   → AMR 이 실은 묶음(그 구역 대기 판정 중 앞에서부터 current_apple_id 까지, apple_carry.batch_ids)
+                   의 사과만 그 등급 통에서 꺼내고(/apc/sim/bin_take "등급;id,id,..." → 스포너가 삭제하고
+                   /apc/sim/bin_taken 으로 크기 알림) 로봇 위에 쟁반 + 같은 수·크기의 사과(amr_load_<id>) 생성,
+                   이후 rate Hz 로 로봇 위치를 따라감. 통에 하나도 없으면 판정 사과 1개
     UNLOADING(3) → amr_load 삭제, 실었던 사과 수만큼 구역 더미 자리(pile_<구역>_<n>)에 생성
                    (구역당 12자리, 넘치면 오래된 것 교체)
 - 로봇 위치: TF map → base_footprint (Nav2 AMCL 추정, 지도 좌표 = 월드 좌표)
@@ -34,7 +35,8 @@ import yaml
 
 from apc_simulation import amr_robot
 from apc_simulation.apple_carry import (
-    load_pose, load_sdf, PILE_COLS, PILE_ROWS, pile_apple_sdf, pile_slot, radius_from_diameter,
+    batch_ids, load_pose, load_sdf, PILE_COLS, PILE_ROWS, pile_apple_sdf, pile_slot,
+    radius_from_diameter, ZONE_BY_GRADE,
 )
 
 LOADING = AmrStatus.STATE_LOADING
@@ -79,6 +81,8 @@ class AppleCarrierNode(Node):
 
         self.radius: dict[int, float] = {}                   # apple_id → 반지름 (최근 200개)
         self.grade: dict[int, int] = {}                      # apple_id → 등급
+        self.pending: dict[str, list[int]] = defaultdict(list)   # 구역 → 아직 안 실은 판정 id
+        self.status_zone = ''                                # AmrStatus.target_zone (최근)
         self.take_pub = self.create_publisher(String, '/apc/sim/bin_take', 10)
         self.create_subscription(String, '/apc/sim/bin_taken', self._on_taken, 10)
         self.pending_load = None                             # (apple, 등급, 요청 시각) 통 응답 대기
@@ -118,6 +122,10 @@ class AppleCarrierNode(Node):
     def _on_grade(self, msg: AppleGrade) -> None:
         self.radius[msg.apple_id] = radius_from_diameter(msg.diameter_mm)
         self.grade[msg.apple_id] = msg.grade
+        zone = msg.zone_id or ZONE_BY_GRADE.get(msg.grade, 'ZONE_R')
+        self.pending[zone].append(msg.apple_id)
+        if len(self.pending[zone]) > 200:
+            del self.pending[zone][:-200]
         if len(self.radius) > 200:
             old = next(iter(self.radius))
             self.radius.pop(old)
@@ -125,6 +133,7 @@ class AppleCarrierNode(Node):
 
     def _on_status(self, msg: AmrStatus) -> None:
         state, apple = msg.state, msg.current_apple_id
+        self.status_zone = msg.target_zone
         changed = (state, apple) != self.last_state
         self.last_state = (state, apple)
         if not changed or not apple:
@@ -139,10 +148,14 @@ class AppleCarrierNode(Node):
         if self.load_name:                                    # 하역을 놓친 이전 사과 정리
             self._remove(self.load_name)
             self.load_name = None
-        if apple in self.grade:                               # 그 등급 통에서 꺼내 달라고 요청
+        if apple in self.grade:                               # 묶음 사과만 그 등급 통에서 꺼내 달라고
             grade = int(self.grade[apple])
+            zone = self.status_zone or ZONE_BY_GRADE.get(grade, 'ZONE_R')
+            ids = batch_ids(self.pending[zone], apple, max(1, self.batch_max))
+            self.pending[zone] = [i for i in self.pending[zone] if i not in ids]
             self.pending_load = (apple, grade, self._now())
-            self.take_pub.publish(String(data=f'{grade},{max(1, self.batch_max)}'))
+            self.take_pub.publish(
+                String(data=f'{grade};' + ','.join(str(i) for i in ids)))
         else:                                                 # 등급 모름 → 판정 사과 1개만
             self._spawn_load(apple, [])
 

@@ -6,9 +6,10 @@
 - apple_model: 'ycb'(YCB 013_apple 3D 스캔 메시, yaw 무작위, 기본) / 'sphere'(단색 구)
 - 컨베이어 끝 아래 논리 카메라(/apc/sim/apple_sink)에 사과가 잡히면 /world/<world>/remove
 - 등급 레인으로 분류된 사과(/apc/sim/sorted, lane_sorter)는 통에 쌓아 둠: 개수·수명 계산에서 빼고
-  통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(String "등급,최대개수") 가 오면
-  그 통에서 오래된 순으로 사과를 삭제하고 /apc/sim/bin_taken(String "등급;반지름,반지름,...") 으로
-  꺼낸 사과 크기를 알림 (AMR 이 실어 간 것으로 연출 — apple_carrier)
+  통마다 bin_capacity 개를 넘으면 오래된 것부터 삭제. /apc/sim/bin_take(String "등급;id,id,...") 가 오면
+  그 통에서 판정 id 가 맞는 사과만 삭제하고 /apc/sim/bin_taken(String "등급;반지름,반지름,...") 으로
+  꺼낸 사과 크기를 알림 (AMR 이 실어 간 것으로 연출 — apple_carrier). 통에 없는 id 는 건너뜀
+  (분류 실패·중복 판정·아직 레인 위)
 - belt_speed, spawn_period 는 실행 중 `ros2 param set` 으로 바로 변경 가능
 - mock:=true 면 Gazebo 서비스를 호출하지 않고 로그만 출력
 """
@@ -82,6 +83,7 @@ class AppleSpawnerNode(Node):
         self.create_subscription(String, '/apc/sim/bin_take', self._on_bin_take, 10)
         self.taken_pub = self.create_publisher(String, '/apc/sim/bin_taken', 10)
         self.radius_by_name: dict[str, float] = {}    # 통 연출용 사과 크기
+        self.id_by_name: dict[str, int] = {}          # 사과 이름 → 판정 apple_id (/apc/sim/sorted)
 
         self.create_timer(1.0, self._publish_belt_speed)
         self.create_timer(1.0, self._check_lifetime)
@@ -190,25 +192,31 @@ class AppleSpawnerNode(Node):
     def _on_sorted(self, msg: String) -> None:
         """'사과이름,등급,apple_id' — 분류된 사과는 통에 쌓아 두고 개수·수명 계산에서 뺌."""
         try:
-            name, grade, _ = msg.data.split(',')
-            grade = int(grade)
+            name, grade, apple_id = msg.data.split(',')
+            grade, apple_id = int(grade), int(apple_id)
         except ValueError:
             self.get_logger().warning(f'/apc/sim/sorted 형식 오류: {msg.data!r}')
             return
         if name not in self.alive:
             return
         self.alive.pop(name)
+        self.id_by_name[name] = apple_id
         for old in self.bins.add(grade, name):
             self._remove(old, forget=True)
 
     def _on_bin_take(self, msg: String) -> None:
-        """'등급,최대개수' → 그 통에서 오래된 순으로 꺼내 삭제, 꺼낸 사과 반지름을 bin_taken 으로."""
+        """'등급;id,id,...' → 그 통에서 id 가 맞는 사과를 꺼내 삭제, 꺼낸 사과 반지름을 bin_taken 으로."""
         try:
-            grade, n = (int(v) for v in msg.data.split(','))
+            head, _, tail = msg.data.partition(';')
+            grade = int(head)
+            ids = {int(v) for v in tail.split(',') if v.strip()}
         except ValueError:
             self.get_logger().warning(f'/apc/sim/bin_take 형식 오류: {msg.data!r}')
             return
-        names = self.bins.take_many(grade, n)
+        names = [n for n in self.bins.bins.get(grade, []) if self.id_by_name.get(n) in ids]
+        for name in names:
+            self.bins.discard(name)
+            self.id_by_name.pop(name, None)
         radii = [self.radius_by_name.pop(name, 0.04) for name in names]
         self.taken_pub.publish(String(data=f'{grade};' + ','.join(f'{r:.3f}' for r in radii)))
         if names:

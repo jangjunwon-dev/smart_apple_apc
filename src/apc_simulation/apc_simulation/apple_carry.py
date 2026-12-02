@@ -142,3 +142,19 @@ def pile_apple_sdf(name: str, radius: float, apple_model: str = 'ycb',
                    yaw: float = 0.0) -> str:
     """구역 바닥에 놓인 사과 (움직이지 않는 모델, 원점 = 바닥)."""
     return _model(name, True, _apple_visual(radius, apple_model, ZONE_TOP_Z, yaw))
+
+
+ZONE_BY_GRADE = {0: 'ZONE_A', 1: 'ZONE_B', 2: 'ZONE_C', 3: 'ZONE_R'}   # apc_amr 기본 배정과 같음
+
+
+def batch_ids(pending: list[int], last: int, max_n: int = 6) -> list[int]:
+    """AMR 이 지금 실은 묶음의 사과 id 들.
+
+    apc_amr 은 같은 구역 작업을 들어온 순서대로 최대 batch_max 개 묶고, AmrStatus 에는 묶음의
+    마지막 사과(current_apple_id)만 싣는다. 그래서 그 구역의 대기 id 중 '앞에서부터 last 까지'
+    (최대 max_n, 뒤쪽 기준)가 곧 묶음이다. last 가 목록에 없으면 [last].
+    """
+    if last not in pending:
+        return [last]
+    upto = pending[:pending.index(last) + 1]
+    return upto[-max(1, max_n):]
