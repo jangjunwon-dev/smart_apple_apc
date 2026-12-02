@@ -11,6 +11,7 @@ import cv2
 import rclpy
 from cv_bridge import CvBridge
 from rclpy.node import Node
+from rclpy.qos import HistoryPolicy, QoSProfile, ReliabilityPolicy
 from sensor_msgs.msg import Image
 from ultralytics import YOLO
 
@@ -42,13 +43,14 @@ class GraderNode(Node):
         self.declare_parameter('mm_per_pixel', 0.359)
         self.declare_parameter('conf_threshold', 0.45)
         self.declare_parameter('roi_axis', 'y')
-        self.declare_parameter('roi_min_ratio', 0.25)
-        self.declare_parameter('roi_max_ratio', 0.75)
+        self.declare_parameter('roi_min_ratio', 0.15)
+        self.declare_parameter('roi_max_ratio', 0.85)
         self.declare_parameter('edge_margin_px', 12.0)
         self.declare_parameter('max_sample_diameter_mm', 100.0)
         self.declare_parameter('max_diameter_mm', 98.0)
-        self.declare_parameter('vote_frames', 6)
+        self.declare_parameter('vote_frames', 5)
         self.declare_parameter('strict_grade_range', True)
+        self.declare_parameter('infer_imgsz', 416)
         self.declare_parameter('log_dir', default_log_dir)
         # 크기 등급 결합 (최종 등급 = YOLO 품질 등급과 지름 크기 등급 중 낮은 쪽, grading.py 참고)
         self.declare_parameter('size_grading', True)
@@ -70,6 +72,7 @@ class GraderNode(Node):
         self.max_diameter_mm = float(self.get_parameter('max_diameter_mm').value)
         self.vote_frames = max(1, int(self.get_parameter('vote_frames').value))
         self.strict_grade_range = bool(self.get_parameter('strict_grade_range').value)
+        self.infer_imgsz = int(self.get_parameter('infer_imgsz').value)
         self.log_dir = str(self.get_parameter('log_dir').value)
         self.size_grading = bool(self.get_parameter('size_grading').value)
         self.size_thresholds = {
@@ -94,8 +97,13 @@ class GraderNode(Node):
 
         self.bridge = CvBridge()
         self.publisher_ = self.create_publisher(AppleGrade, '/apc/apple_grade', 10)
+        image_qos = QoSProfile(
+            history=HistoryPolicy.KEEP_LAST,
+            depth=1,
+            reliability=ReliabilityPolicy.BEST_EFFORT,
+        )
         self.subscription = self.create_subscription(
-            Image, self.image_topic, self.image_callback, 10
+            Image, self.image_topic, self.image_callback, image_qos
         )
 
         self.graded_ids = set()
@@ -201,6 +209,11 @@ class GraderNode(Node):
                 return False
         return True
 
+    def _msg_time_sec(self, msg: Image) -> float:
+        stamp = msg.header.stamp
+        sec = float(stamp.sec) + float(stamp.nanosec) * 1e-9
+        return sec if sec > 0.0 else time.time()
+
     def _resolve_track_id(self, raw_id, cx, cy, now):
         if raw_id > 0:
             if raw_id > self.fallback_apple_id:
@@ -208,11 +221,21 @@ class GraderNode(Node):
             if raw_id in self.track_buffers or raw_id in self.graded_ids:
                 return raw_id
 
-        # ByteTrack ID가 끊겨 새 번호가 부여되더라도 직전 프레임 위치(55px 이내)면 동일 버퍼로 병합
+        # 저속 RTF에서도 시뮬 시간(sim_time) 및 경과 시간(dt)에 비례해 동일 사과 트랙 병합
+        best_id = None
+        best_dist = float('inf')
         for existing_id, buf in self.track_buffers.items():
             px, py = buf['last_pos']
-            if (now - buf['last_seen']) < 0.25 and math.hypot(cx - px, cy - py) < 55.0:
-                return existing_id
+            dt = max(0.0, now - buf['last_seen'])
+            if dt > 1.2:
+                continue
+            max_jump_px = min(220.0, max(75.0, 260.0 * dt + 45.0))
+            dist = math.hypot(cx - px, cy - py)
+            if dist < max_jump_px and dist < best_dist:
+                best_dist = dist
+                best_id = existing_id
+        if best_id is not None:
+            return best_id
 
         if raw_id > 0:
             return raw_id
@@ -301,12 +324,13 @@ class GraderNode(Node):
             persist=True,
             tracker='bytetrack.yaml',
             conf=infer_conf,
+            imgsz=self.infer_imgsz,
             verbose=False,
         )
         infer_ms = (time.perf_counter() - t0) * 1000.0
 
-        now = time.time()
-        self.recent_events = [(t, px, py) for (t, px, py) in self.recent_events if now - t < 1.5]
+        now = self._msg_time_sec(msg)
+        self.recent_events = [(t, px, py) for (t, px, py) in self.recent_events if 0.0 <= (now - t) < 1.5]
 
         if results and results[0].boxes is not None:
             for box in results[0].boxes:
@@ -352,7 +376,7 @@ class GraderNode(Node):
         # 시야에서 완전히 사라진 미확정 버퍼 정리 및 확정 발행
         stale_ids = [
             tid for tid, buf in self.track_buffers.items()
-            if (now - buf['last_seen']) > 0.25
+            if (now - buf['last_seen']) > 1.2
         ]
         for tid in stale_ids:
             self._finalize_track(tid, infer_ms, now)
