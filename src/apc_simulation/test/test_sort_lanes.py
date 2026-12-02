@@ -72,7 +72,7 @@ def _run(planner, grades, t_end=34.0, spawn_period=4.0, dt=0.05):
             if ev[0] == 'divert':
                 gate_down[ev[1]] = ev[2]
                 diverted[ev[2]] = (ev[1], apples[ev[2]][0])
-            elif ev[0] == 'release':
+            elif ev[0] in ('sorted', 'failed'):
                 gate_down.pop(ev[1], None)
         t = round(t + dt, 4)
     return diverted, log, leaving
@@ -89,15 +89,17 @@ def test_each_apple_diverted_into_its_lane():
         cx = contact_x(next(ln for ln in LANES if ln.name == lane))
         assert cx - 0.15 <= x < cx - 0.1                      # 닿기 0.15 m 앞에서 내림
     downs = [e for _, e in log if e[0] == 'divert']
-    ups = [e for _, e in log if e[0] == 'release']
+    ups = [e for _, e in log if e[0] in ('sorted', 'failed')]
     assert len(ups) == len(downs)                             # 내린 게이트는 다 올림
+    assert all(e[0] == 'sorted' for e in ups)                 # 다 레인으로 들어감
     assert downs[0][4] == 100                                 # 판정 id 가 그대로 따라감
+    assert [e[2] for e in ups] == [e[2] for e in downs]
     # 게이트는 사과가 벨트를 벗어난 뒤(4초 안에) 올라감
     t_down = {}
     for t, e in log:
         if e[0] == 'divert':
             t_down[e[1]] = t
-        elif e[0] == 'release':
+        elif e[0] == 'sorted':
             assert 0.5 < t - t_down[e[1]] < 4.0
 
 
@@ -110,7 +112,8 @@ def test_gate_released_after_max_hold_if_apple_stuck():
         ev += p.update(t, {'apple_0001': (-1.70, 0.0)})       # 게이트 앞에서 멈춤
         t += 0.1
     assert ('divert', 'special', 'apple_0001', 0, 1) in ev
-    assert ('release', 'special') in ev
+    assert ('failed', 'special', 'apple_0001', 0, 1) in ev   # 못 들어감 → 실패, 게이트 올림
+    assert not any(e[0] == 'sorted' for e in ev)
 
 
 def test_grade_without_apple_is_dropped_after_ttl():
@@ -145,3 +148,13 @@ def test_lane_bins_capacity_take_discard():
     bins.discard('c')
     assert bins.bins[1] == []
     assert set(LANE_BY_GRADE) == set(bins.bins)
+
+
+def test_gate_released_as_failed_when_apple_vanishes_on_belt():
+    p = SortPlanner()
+    p.on_grade(0.0, 1, 9)
+    p.update(0.0, {'apple_0002': (-1.9, 0.0)})
+    p.update(1.0, {'apple_0002': (-1.45, 0.0)})              # 상 게이트 앞 → 내림
+    assert 'good' in p.closed
+    assert p.update(1.3, {}) == []                            # 잠깐 안 보임은 기다림
+    assert p.update(1.7, {}) == [('failed', 'good', 'apple_0002', 1, 9)]

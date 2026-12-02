@@ -6,7 +6,8 @@
 - 사과가 게이트에 닿기 close_margin 앞에서 /apc/sorter/gate_<레인>/cmd 에 GATE_LIFT(내림),
   사과가 벨트를 벗어나면 0.0(들림)
 - 레인 벨트 속도(lane_speed, 기본 0.15 m/s)를 1초마다 발행 → 사과가 레일 따라 천천히 통으로
-- /apc/sim/sorted (std_msgs/String "사과이름,등급,apple_id"): 분류한 사과 → 스포너가 통 관리,
+- /apc/sim/sorted (std_msgs/String "사과이름,등급,apple_id"): 벨트를 벗어나 레인에 들어간 것이
+  확인된 사과만 (게이트 앞에서 멈췄다가 못 들어가면 '분류 실패' 경고) → 스포너가 통 관리,
   apple_carrier 가 AMR 적재 때 통에서 꺼냄, grade_monitor 가 [분류] 출력
 - mock:=true 면 Gazebo 없이 계산·로그만 (명령은 그대로 발행)
 """
@@ -48,6 +49,7 @@ class LaneSorterNode(Node):
         self.apples: dict[str, float] = {}
         self.view_time = None
         self.diverted = 0
+        self.failed = 0
         self.create_subscription(LogicalCameraImage, '/apc/sim/sorter_view', self._on_view, 10)
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.create_timer(1.0 / float(p('rate').value), self._tick)
@@ -89,13 +91,23 @@ class LaneSorterNode(Node):
             if kind == 'divert':
                 _, lane, name, grade, apple_id = ev
                 self.gates[lane].publish(Float64(data=GATE_LIFT))
+                self.get_logger().info(
+                    f'[게이트] {GRADE_NAMES[grade]} 레인 내림 ← {name} (사과 #{apple_id})')
+            elif kind == 'sorted':
+                _, lane, name, grade, apple_id = ev
+                self.gates[lane].publish(Float64(data=0.0))
                 self.sorted_pub.publish(String(data=f'{name},{grade},{apple_id}'))
                 self.diverted += 1
                 self.get_logger().info(
                     f'[분류] {name} (사과 #{apple_id}) → {GRADE_NAMES[grade]} 레인 '
-                    f'(누적 {self.diverted}개)')
-            elif kind == 'release':
-                self.gates[ev[1]].publish(Float64(data=0.0))
+                    f'(누적 {self.diverted}개, 실패 {self.failed}개)')
+            elif kind == 'failed':
+                _, lane, name, grade, apple_id = ev
+                self.gates[lane].publish(Float64(data=0.0))
+                self.failed += 1
+                self.get_logger().warning(
+                    f'분류 실패: {name} (사과 #{apple_id}) 가 {GRADE_NAMES[grade]} 레인으로 '
+                    f'안 들어감 → 게이트 올림 (누적 실패 {self.failed}개)')
             elif kind == 'drop':
                 self.get_logger().info(
                     f'판정(사과 #{ev[2]}, {GRADE_NAMES[ev[1]]})에 맞는 사과를 벨트에서 못 찾음 '

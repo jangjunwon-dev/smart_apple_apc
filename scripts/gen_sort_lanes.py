@@ -143,7 +143,8 @@ def lanes_block() -> str:
       <link name="belt">
         <collision name="belt_collision">
           <geometry><box><size>{LANE_LEN} {GAP} 0.04</size></box></geometry>
-          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2><fdir1>0 1 0</fdir1></ode></friction></surface>
+          <!-- TrackController: mu = 진행(경사 아래) 방향 0.7 (> tan20° 라 미끄러지지 않음), mu2 = 옆 -->
+          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2></ode></friction></surface>
         </collision>
         <visual name="belt_visual">
           <geometry><box><size>{LANE_LEN} {GAP} 0.04</size></box></geometry>

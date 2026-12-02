@@ -103,7 +103,9 @@ class SortPlanner:
     def update(self, now: float, apples: dict[str, tuple[float, float]]) -> list[tuple]:
         """apples: 지금 보이는 {사과 이름: (월드 x, 월드 y)}. 돌려주는 할 일:
         ('assign', 사과, 등급, id) / ('divert', 레인, 사과, 등급, id) 게이트 내림
-        / ('release', 레인) 게이트 올림 / ('drop', 등급, id) 짝 못 찾은 판정"""
+        / ('sorted', 레인, 사과, 등급, id) 사과가 벨트를 벗어나 레인에 들어감(→ 게이트 올림)
+        / ('failed', 레인, 사과, 등급, id) 시간 안에 못 들어감·사라짐(→ 게이트 올림)
+        / ('drop', 등급, id) 짝 못 찾은 판정"""
         out: list[tuple] = []
         # 1) 판정 → 창 안의 등급 없는 가장 앞선 사과
         lo, hi = self.window
@@ -131,13 +133,20 @@ class SortPlanner:
                 a.diverted = True
                 self.closed[lane.name] = (name, now)
                 out.append(('divert', lane.name, name, a.grade, a.apple_id))
-        # 3) 사과가 벨트를 벗어났거나(레인으로 들어감) 안 보이거나 시간이 지나면 게이트 올림
+        # 3) 사과가 벨트를 벗어나면(레인으로 들어감) 'sorted', 안 보이거나 시간이 지나면 'failed'
+        #    → 둘 다 게이트 올림. 통 기록·[분류] 표시는 'sorted' 때만 (실제와 맞게)
         for lane_name, (name, t) in list(self.closed.items()):
             xy = apples.get(name)
-            gone = xy is None and now - self.assigned.get(name, Assigned(0, 0, t)).last_seen > 0.5
-            if (xy is not None and xy[1] < OFF_BELT_Y) or gone or now - t > self.max_hold:
-                del self.closed[lane_name]
-                out.append(('release', lane_name))
+            a = self.assigned.get(name, Assigned(0, 0, t))
+            gone = xy is None and now - a.last_seen > 0.5
+            if xy is not None and xy[1] < OFF_BELT_Y:
+                kind = 'sorted'
+            elif gone or now - t > self.max_hold:
+                kind = 'failed'
+            else:
+                continue
+            del self.closed[lane_name]
+            out.append((kind, lane_name, name, a.grade, a.apple_id))
         # 4) 오래 안 보인 사과 정리 (레인으로 빠졌거나 삭제됨)
         for name in [n for n, a in self.assigned.items() if now - a.last_seen > 5.0]:
             del self.assigned[name]

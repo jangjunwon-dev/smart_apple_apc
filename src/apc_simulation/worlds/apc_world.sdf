@@ -54,12 +54,14 @@
       <link name="belt">
         <collision name="collision">
           <geometry><box><size>3.0 0.5 0.8</size></box></geometry>
+          <!-- TrackController 가 접촉마다 마찰 방향을 벨트 진행 방향으로 덮어씀 (fdir1 은 무시됨)
+               → mu = 진행 방향(x), mu2 = 옆 방향(y). 진행은 꽉 잡고(150) 옆은 미끄럽게(0.1) 해야
+               분류 게이트를 따라 사과가 옆으로 빠짐 (반대면 게이트 앞에서 멈춤 — PR #41 실측 0/25 → 31/31) -->
           <surface>
             <friction>
               <ode>
-                <mu>0.7</mu>
-                <mu2>150</mu2>
-                <fdir1>0 1 0</fdir1>
+                <mu>150</mu>
+                <mu2>0.1</mu2>
               </ode>
             </friction>
           </surface>
@@ -154,6 +156,7 @@
 
 
 
+
     <!-- SORT_LANES_BEGIN (scripts/gen_sort_lanes.py 가 생성 — 손으로 고치지 말 것)
          등급별 배출 레인 4개: special(x -1.4) / good(x -1.15) / normal(x -0.9) / reject(x -0.65)
          판정 → lane_sorter_node 가 사과가 오기 직전 그 레인 게이트만 내려 -y 틈으로 흘려보냄
@@ -180,7 +183,8 @@
       <link name="belt">
         <collision name="belt_collision">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
-          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2><fdir1>0 1 0</fdir1></ode></friction></surface>
+          <!-- TrackController: mu = 진행(경사 아래) 방향 0.7 (> tan20° 라 미끄러지지 않음), mu2 = 옆 -->
+          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2></ode></friction></surface>
         </collision>
         <visual name="belt_visual">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
@@ -261,7 +265,8 @@
       <link name="belt">
         <collision name="belt_collision">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
-          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2><fdir1>0 1 0</fdir1></ode></friction></surface>
+          <!-- TrackController: mu = 진행(경사 아래) 방향 0.7 (> tan20° 라 미끄러지지 않음), mu2 = 옆 -->
+          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2></ode></friction></surface>
         </collision>
         <visual name="belt_visual">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
@@ -342,7 +347,8 @@
       <link name="belt">
         <collision name="belt_collision">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
-          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2><fdir1>0 1 0</fdir1></ode></friction></surface>
+          <!-- TrackController: mu = 진행(경사 아래) 방향 0.7 (> tan20° 라 미끄러지지 않음), mu2 = 옆 -->
+          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2></ode></friction></surface>
         </collision>
         <visual name="belt_visual">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
@@ -423,7 +429,8 @@
       <link name="belt">
         <collision name="belt_collision">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
-          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2><fdir1>0 1 0</fdir1></ode></friction></surface>
+          <!-- TrackController: mu = 진행(경사 아래) 방향 0.7 (> tan20° 라 미끄러지지 않음), mu2 = 옆 -->
+          <surface><friction><ode><mu>0.7</mu><mu2>150</mu2></ode></friction></surface>
         </collision>
         <visual name="belt_visual">
           <geometry><box><size>1.0 0.2 0.04</size></box></geometry>
