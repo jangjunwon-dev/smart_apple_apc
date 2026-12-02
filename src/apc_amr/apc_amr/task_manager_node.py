@@ -25,6 +25,7 @@ from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
@@ -116,7 +117,10 @@ class TaskManagerNode(Node):
 
     def _pickup_key(self, zone: str) -> str:
         """그 구역 사과를 싣는 곳: 구역별 픽업 좌표가 있으면 구역 id, 없으면 HOME."""
-        xy = self.get_parameter(f'pickup_{zone}_xy').value
+        try:
+            xy = self.get_parameter(f'pickup_{zone}_xy').value
+        except ParameterUninitializedException:      # zones.yaml 에 없음 (선택 파라미터)
+            return HOME
         return zone if xy is not None and len(xy) == 2 else HOME
 
     def _next_batch(self) -> tuple[str, list[int]] | None:
