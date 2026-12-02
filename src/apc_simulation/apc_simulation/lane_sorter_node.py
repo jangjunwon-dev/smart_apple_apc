@@ -7,7 +7,8 @@
   사과가 벨트를 벗어나면 0.0(들림)
 - 레인 벨트 속도(lane_speed, 기본 0.15 m/s)를 1초마다 발행 → 사과가 레일 따라 천천히 통으로
 - /apc/sim/sorted (std_msgs/String "사과이름,등급,apple_id"): 벨트를 벗어나 레인에 들어간 것이
-  확인된 사과만 (게이트 앞에서 멈췄다가 못 들어가면 '분류 실패' 경고) → 스포너가 통 관리,
+  확인된 사과만, 레인 벨트를 다 내려가 통에 떨어질 시간(bin_arrival_delay)이 지난 뒤 발행
+  (게이트 앞에서 멈췄다가 못 들어가면 '분류 실패' 경고) → 스포너가 통 관리,
   apple_carrier 가 AMR 적재 때 통에서 꺼냄, grade_monitor 가 [분류] 출력
 - mock:=true 면 Gazebo 없이 계산·로그만 (명령은 그대로 발행)
 """
@@ -23,8 +24,8 @@ from ros_gz_interfaces.msg import LogicalCameraImage
 from std_msgs.msg import Float64, String
 
 from apc_simulation.sort_lanes import (
-    apples_from_view, GATE_LIFT, gate_topic, GRADE_NAMES, LANE_SPEED, lane_belt_topic, LANES,
-    SORTER_CAM, SortPlanner,
+    apples_from_view, bin_arrival_delay, GATE_LIFT, gate_topic, GRADE_NAMES, LANE_SPEED,
+    lane_belt_topic, LANES, SORTER_CAM, SortPlanner,
 )
 
 
@@ -49,6 +50,7 @@ class LaneSorterNode(Node):
         self.apples: dict[str, float] = {}
         self.view_time = None
         self.diverted = 0
+        self.to_bin: list[tuple[float, str]] = []      # (통 도착 예정 시각, sorted 메시지)
         self.failed = 0
         self.create_subscription(LogicalCameraImage, '/apc/sim/sorter_view', self._on_view, 10)
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
@@ -83,6 +85,8 @@ class LaneSorterNode(Node):
 
     def _tick(self) -> None:
         now = self._now()
+        while self.to_bin and self.to_bin[0][0] <= now:      # 통에 떨어진 사과 알림
+            self.sorted_pub.publish(String(data=self.to_bin.pop(0)[1]))
         if self.view_time is None and not self.mock:
             return
         apples = self.apples if (self.view_time and now - self.view_time < 0.5) else {}
@@ -96,11 +100,12 @@ class LaneSorterNode(Node):
             elif kind == 'sorted':
                 _, lane, name, grade, apple_id = ev
                 self.gates[lane].publish(Float64(data=0.0))
-                self.sorted_pub.publish(String(data=f'{name},{grade},{apple_id}'))
+                delay = bin_arrival_delay(float(self.get_parameter('lane_speed').value))
+                self.to_bin.append((now + delay, f'{name},{grade},{apple_id}'))
                 self.diverted += 1
                 self.get_logger().info(
                     f'[분류] {name} (사과 #{apple_id}) → {GRADE_NAMES[grade]} 레인 '
-                    f'(누적 {self.diverted}개, 실패 {self.failed}개)')
+                    f'(약 {delay:.0f}초 뒤 통 도착, 누적 {self.diverted}개, 실패 {self.failed}개)')
             elif kind == 'failed':
                 _, lane, name, grade, apple_id = ev
                 self.gates[lane].publish(Float64(data=0.0))

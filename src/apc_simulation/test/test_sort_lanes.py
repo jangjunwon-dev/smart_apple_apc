@@ -4,8 +4,8 @@ import math
 import pytest
 
 from apc_simulation.sort_lanes import (
-    apples_from_view, BELT_HALF, contact_x, gate_span, GATE_LIFT, GRADE_WINDOW, LANE_BY_GRADE,
-    LaneBins, LANES, OFF_BELT_Y, SORTER_CAM, SORTER_CAM_FAR, SortPlanner,
+    apples_from_view, BELT_HALF, bin_arrival_delay, contact_x, gate_span, GATE_LIFT, GRADE_WINDOW,
+    LANE_BY_GRADE, LaneBins, LANES, OFF_BELT_Y, SORTER_CAM, SORTER_CAM_FAR, SortPlanner,
 )
 
 BELT = 0.3        # m/s
@@ -158,3 +158,8 @@ def test_gate_released_as_failed_when_apple_vanishes_on_belt():
     assert 'good' in p.closed
     assert p.update(1.3, {}) == []                            # 잠깐 안 보임은 기다림
     assert p.update(1.7, {}) == [('failed', 'good', 'apple_0002', 1, 9)]
+
+
+def test_bin_arrival_delay():
+    assert bin_arrival_delay(0.15) == pytest.approx(1.0 / 0.15 + 1.0)   # 레인 1 m ÷ 0.15 m/s + 여유
+    assert bin_arrival_delay(0.0) < 200                                  # 0 이어도 무한대 아님

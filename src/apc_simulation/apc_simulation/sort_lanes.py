@@ -41,6 +41,7 @@ DIVERT_ANGLE = math.radians(45)        # 게이트가 벨트 진행 방향(+x)�
 GATE_END_DX = 0.08                     # m, 게이트 -y 끝 = 레인 중심 + 이 값 (레일 틈 안쪽)
 GATE_LIFT = 0.13                       # m, 들린 게이트 아래로 사과(높이 ≤ 0.1 m)가 지나감
 LANE_SPEED = 0.15                      # m/s, 레인 벨트 (주 벨트 0.3 의 절반 → 천천히)
+LANE_BELT_LEN = 1.0                    # m, 레인 벨트 길이 (경사 따라, 레일 틈 → 통 위)
 OFF_BELT_Y = -0.3                      # 사과 y 가 이보다 작으면 주 벨트를 벗어나 레인에 들어간 것
 SORTER_CAM = (-2.3, 0.0, 0.86)         # 논리 카메라 위치 (+x 를 봄, 벨트 위 사과 중심 높이)
 SORTER_CAM_FAR = 1.85                  # → x -2.28 ~ -0.45 를 봄
@@ -57,6 +58,12 @@ def gate_span(lane: Lane) -> tuple[float, float]:
 def contact_x(lane: Lane) -> float:
     """벨트 중심(y=0)을 따라오는 사과가 내려온 게이트에 닿는 x."""
     return lane.x + GATE_END_DX - BELT_HALF / math.tan(DIVERT_ANGLE)
+
+
+def bin_arrival_delay(lane_speed: float, margin: float = 1.0) -> float:
+    """사과가 레일 틈을 벗어난 뒤 레인 벨트를 다 내려가 통에 떨어질 때까지 걸리는 시간(s).
+    이 시간이 지나야 '통 안 사과'로 알림 → AMR 이 아직 레인 위에 있는 사과를 꺼내지 않게."""
+    return LANE_BELT_LEN / max(lane_speed, 0.01) + margin
 
 
 def gate_topic(lane: Lane) -> str:

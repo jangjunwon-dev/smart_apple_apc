@@ -26,14 +26,14 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'src', 'apc_simulation'))
 from apc_simulation.sort_lanes import (  # noqa: E402
-    BELT_HALF, DIVERT_ANGLE, GAP, gate_span, GATE_LIFT, gate_topic, LANES, SORTER_CAM,
-    SORTER_CAM_FAR)
+    BELT_HALF, DIVERT_ANGLE, GAP, gate_span, GATE_LIFT, gate_topic, LANE_BELT_LEN, LANES,
+    SORTER_CAM, SORTER_CAM_FAR)
 
 WORLD = os.path.join(ROOT, 'src', 'apc_simulation', 'worlds', 'apc_world.sdf')
 CONV_X, CONV_HALF = -2.0, 1.5        # 컨베이어 모델 중심 x, 반길이
 BELT_TOP = 0.8                       # 주 벨트 윗면 높이
 LANE_SLOPE = math.radians(20)        # 레인 벨트 기울기
-LANE_LEN = 1.0                       # 레인 벨트 길이 (경사 따라)
+LANE_LEN = LANE_BELT_LEN             # 레인 벨트 길이 (경사 따라, sort_lanes.py 와 같음)
 LANE_TOP0 = 0.78                     # 레인 벨트 입구 윗면 높이 (주 벨트보다 2 cm 낮음)
 BIN_Y0, BIN_Y1, BIN_W, BIN_WALL_H = -1.22, -1.58, 0.22, 0.3
 BEGIN = '    <!-- SORT_LANES_BEGIN'
@@ -208,6 +208,8 @@ def apply(s: str) -> str:
     if BEGIN in s:
         i = s.index(BEGIN)
         j = s.index(END) + len(END) + 1
+        if s[j:j + 1] == '\n':                         # 블록 뒤에 넣은 빈 줄도 함께 (다시 실행해도 같게)
+            j += 1
         s = s[:i] + s[j:]
     anchor = '    <!-- NAV_LANDMARKS_BEGIN' if '<!-- NAV_LANDMARKS_BEGIN' in s else '  </world>'
     k = s.index(anchor)
