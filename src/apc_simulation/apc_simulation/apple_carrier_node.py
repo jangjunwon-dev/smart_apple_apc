@@ -5,7 +5,8 @@
 
 - /apc/apple_grade 의 지름으로 사과 크기를 기억
 - /apc/amr_status
-    LOADING(1)   → 로봇 위에 쟁반 + 사과(amr_load_<id>) 생성, 이후 rate Hz 로 로봇 위치를 따라감
+    LOADING(1)   → 그 등급 레인 통에서 사과 1개를 빼고(/apc/sim/bin_take → 스포너가 삭제)
+                   로봇 위에 쟁반 + 사과(amr_load_<id>) 생성, 이후 rate Hz 로 로봇 위치를 따라감
     UNLOADING(3) → amr_load 삭제, 구역 더미 자리(pile_<구역>_<n>)에 사과 생성 (구역당 12자리, 넘치면 오래된 것 교체)
 - 로봇 위치: TF map → base_footprint (Nav2 AMCL 추정, 지도 좌표 = 월드 좌표)
   map 이 없으면 odom → base_footprint + 시작 위치(amr_robot.py)
@@ -25,6 +26,7 @@ from rclpy.node import Node
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import DeleteEntity, SetEntityPose, SpawnEntity
+from std_msgs.msg import Int32
 from tf2_ros import Buffer, TransformException, TransformListener
 import yaml
 
@@ -71,6 +73,8 @@ class AppleCarrierNode(Node):
         self.tf_listener = TransformListener(self.tf_buffer, self)
 
         self.radius: dict[int, float] = {}                   # apple_id → 반지름 (최근 200개)
+        self.grade: dict[int, int] = {}                      # apple_id → 등급
+        self.take_pub = self.create_publisher(Int32, '/apc/sim/bin_take', 10)
         self.load_name: str | None = None                    # 로봇 위 모델 이름
         self.load_apple = 0
         self.pose_pending = False
@@ -104,8 +108,11 @@ class AppleCarrierNode(Node):
     # ---------- 구독 ----------
     def _on_grade(self, msg: AppleGrade) -> None:
         self.radius[msg.apple_id] = radius_from_diameter(msg.diameter_mm)
+        self.grade[msg.apple_id] = msg.grade
         if len(self.radius) > 200:
-            self.radius.pop(next(iter(self.radius)))
+            old = next(iter(self.radius))
+            self.radius.pop(old)
+            self.grade.pop(old, None)
 
     def _on_status(self, msg: AmrStatus) -> None:
         state, apple = msg.state, msg.current_apple_id
@@ -122,6 +129,8 @@ class AppleCarrierNode(Node):
     def _start_load(self, apple: int) -> None:
         if self.load_name:                                    # 하역을 놓친 이전 사과 정리
             self._remove(self.load_name)
+        if apple in self.grade:                               # 레인 통에서 1개 꺼냄 (비었으면 무시)
+            self.take_pub.publish(Int32(data=int(self.grade[apple])))
         pose = self._robot_pose()
         x, y, yaw = load_pose(*pose) if pose else (*self.pickup, 0.0)
         self.load_name = f'amr_load_{apple}'

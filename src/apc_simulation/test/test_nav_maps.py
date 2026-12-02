@@ -23,7 +23,7 @@ def test_map_for_world(world, expected):
 
 def test_missing_map_message_lists_existing_maps():
     with pytest.raises(FileNotFoundError) as e:
-        map_for_world('apc_world_4lane_test.sdf', MAPS)
+        map_for_world('apc_world_new_test.sdf', MAPS)
     msg = str(e.value)
-    assert 'apc_world_4lane_test.sdf' in msg and 'apc_world.yaml' in msg
+    assert 'apc_world_new_test.sdf' in msg and 'apc_world.yaml' in msg
     assert 'gen_nav2_map.py' in msg

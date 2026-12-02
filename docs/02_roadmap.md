@@ -68,6 +68,7 @@
 - [x] 구역 좌표 ↔ `zones.yaml` 일치
 - [x] `apc_all.launch.py` 로 전체 실행
 - [x] Nav2 자동 운반 전체 통합 (`run_apc.sh --auto`, `apc_all amr_mock:=false`) — 기본·배경 월드 지도 자동 선택
+- [x] 등급별 4레인 분류 장치 (판정 → 레인 게이트 → 레인 벨트 → 등급 통, `lane_sorter`) — 정확도 실측 필요
 - [ ] 시연 영상 녹화
 
 ## 📌 결정 사항 기록

@@ -18,7 +18,8 @@ apple_spawner:
     max_lifetime: 40.0     # s, 옆으로 떨어지는 등 감지 실패 대비 안전 삭제 (0 이하 = 사용 안 함)
     radius_min: 0.035
     radius_max: 0.048
-    max_apples: 6
+    max_apples: 6          # 벨트 위 사과 수 상한 (등급 레인 통에 들어간 사과는 세지 않음)
+    bin_capacity: 6        # 등급 레인 통 하나에 남겨 둘 사과 수 (넘치면 오래된 것부터 삭제)
     seed: -1               # -1 = 매번 무작위, 0 이상 = 재현 가능
     # 사과 외형: ycb = YCB 013_apple 3D 스캔 메시(yaw 무작위, 기본) / sphere = 단색 구
     #   ycb 기본 이유: apple_grader.pt 가 실사진 학습이라 ycb 검출 ~100 %·지름 +7 mm, sphere 75 %·+27 mm

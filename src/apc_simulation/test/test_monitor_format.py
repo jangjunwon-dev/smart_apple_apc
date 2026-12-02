@@ -1,6 +1,6 @@
 """monitor_format 테스트 (ROS 없이 실행)."""
 from apc_simulation.monitor_format import (
-    DeliveryTracker, format_amr, format_grade, grade_name, GradeTally,
+    DeliveryTracker, format_amr, format_grade, format_sorted, grade_name, GradeTally,
 )
 
 
@@ -63,3 +63,8 @@ def test_delivery_tracker_error_after_unload_counts():
     d = DeliveryTracker()
     d.update(3, 5, 'ZONE_C')
     assert d.update(4, 0, '') == '[운반 완료] 사과 #5 → 구역 C  (누적 1개)'
+
+
+def test_format_sorted():
+    assert format_sorted('apple_0012,1,91') == '[분류] 사과 #91 → 상 레인'
+    assert format_sorted('broken') is None

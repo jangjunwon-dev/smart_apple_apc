@@ -1,0 +1,6 @@
+#!/usr/bin/env python3
+"""ros2 run apc_simulation lane_sorter 진입점 (등급별 4레인 분류)."""
+from apc_simulation.lane_sorter_node import main
+
+if __name__ == '__main__':
+    main()
