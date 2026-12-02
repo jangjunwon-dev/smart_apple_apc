@@ -14,10 +14,18 @@
 #   bash scripts/run_apc.sh --sphere            # 사과를 단색 구로 (기본은 ycb 실제 사과 모양)
 #   bash scripts/run_apc.sh --preview --build   # 옵션은 여러 개 같이 사용 가능
 #   bash scripts/run_apc.sh -- spawn_apples:=false  # -- 뒤는 launch 인자로 그대로 전달
+#   bash scripts/run_apc.sh --accurate          # 속도 설정 끄기: 물리 스텝 1 ms, YOLO 스레드 제한 없음
+#   bash scripts/run_apc.sh --step 0.0015 --yolo-threads 4  # 물리 스텝·YOLO CPU 스레드 수 직접 지정
 #
 # 키보드 조종 (기본): 시뮬이 켜지면 이 터미널에서 바로 로봇을 움직일 수 있음
 #   w/↑ 앞  s/↓ 뒤  a/← 왼쪽  d/→ 오른쪽  (누르고 있는 동안만)  space 정지  f 시점 따라가기(풀기: Gazebo 창에서 Esc)
 #   q 또는 Ctrl+C → 조종과 시뮬 모두 종료.  launch 로그는 log/run_apc/ 에 저장
+#
+# 속도: 기본으로 물리 스텝 2 ms + YOLO CPU 스레드 2개 (12-02 실측: 배경 월드 실제 속도 0.09 → 0.24,
+#        판정·분류 품질 그대로. 0.003 은 더 빠르지 않음)
+#   --step S           : 시작 후 Gazebo 물리 스텝을 S 초로 (gz service set_physics, 월드 파일은 1 ms)
+#   --yolo-threads N   : YOLO(torch) CPU 스레드 수 (OMP/MKL_NUM_THREADS), 0 = 제한 없음
+#   --accurate         : 둘 다 끔 (물리 1 ms, 스레드 제한 없음) — 물리 동작을 정밀하게 볼 때
 #
 # 자동 운반 (--auto): AMR 을 Nav2 로 실제 주행 (apc_all amr_mock:=false → 🅑 nav2.launch.py)
 #   월드에 맞는 지도(apc_simulation/maps/*.yaml) 자동 선택, 키보드 조종은 꺼짐(같은 /cmd_vel 충돌 방지)
@@ -42,7 +50,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_PATH="${HOME}/apc_ws/models/apple_grader.pt"   # grader_node 의 model_path 기본값과 같음
 
 usage() {
-  sed -n '5,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -54,6 +62,8 @@ APPLE_MODEL="ycb"
 DO_BUILD=0
 TELEOP=1
 AMR_MOCK="true"
+PHYS_STEP="0.002"      # 기본: 빠르게 (--accurate 로 끔)
+YOLO_THREADS="2"
 EXTRA_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -64,6 +74,10 @@ while [[ $# -gt 0 ]]; do
     --build)       DO_BUILD=1 ;;
     --no-teleop)   TELEOP=0 ;;
     --auto)        AMR_MOCK="false" ;;
+    --fast)        PHYS_STEP="0.002" ;;   # (예전 옵션, 지금은 기본값)
+    --accurate)    PHYS_STEP="0.001"; YOLO_THREADS="0" ;;
+    --step)        PHYS_STEP="${2:?--step 뒤에 초 단위 값 (예: 0.002)}"; shift ;;
+    --yolo-threads) YOLO_THREADS="${2:?--yolo-threads 뒤에 개수 (예: 2)}"; shift ;;
     -h|--help)     usage 0 ;;
     --)            shift; EXTRA_ARGS=("$@"); break ;;
     *) echo "❌ 모르는 옵션: $1" >&2; usage 1 ;;
@@ -121,6 +135,28 @@ if [[ "$VISION_MOCK" == "false" && ! -f "$MODEL_PATH" ]]; then
   VISION_MOCK="true"
 fi
 
+# ---------- 속도 옵션 ----------
+if [[ "$YOLO_THREADS" != "0" ]]; then
+  # torch(YOLO)·numpy 가 CPU 코어를 다 쓰지 않게 → Gazebo 물리·렌더링 몫 확보
+  export OMP_NUM_THREADS="$YOLO_THREADS" MKL_NUM_THREADS="$YOLO_THREADS"
+fi
+if [[ "$PHYS_STEP" != "0.001" ]]; then
+  # Gazebo 가 뜬 뒤 물리 스텝 변경 (월드 파일은 그대로 1 ms). 최대 90초 재시도
+  (
+    for _ in $(seq 1 90); do
+      if gz service -s /world/apc_world/set_physics --reqtype gz.msgs.Physics \
+           --reptype gz.msgs.Boolean --timeout 2000 \
+           --req "max_step_size: ${PHYS_STEP}, real_time_factor: 1.0" 2>/dev/null \
+           | grep -q "data: true"; then
+        echo "⚡ Gazebo 물리 스텝 ${PHYS_STEP}s 적용 (기본 0.001s)" >&2
+        exit 0
+      fi
+      sleep 1
+    done
+    echo "⚠️  물리 스텝 변경 실패 (gz service set_physics 응답 없음)" >&2
+  ) &
+fi
+
 # ---------- 실행 ----------
 LAUNCH_ARGS=(world:="$WORLD" headless:="$HEADLESS" apple_model:="$APPLE_MODEL"
              vision_mock:="$VISION_MOCK" amr_mock:="$AMR_MOCK" "${EXTRA_ARGS[@]}")
@@ -138,6 +174,8 @@ fi
 
 echo "🚀 월드=${WORLD}  비전=$([[ $VISION_MOCK == true ]] && echo mock || echo YOLO)  " \
      "AMR=$([[ $AMR_MOCK == true ]] && echo mock || echo 'Nav2 자동')  사과=${APPLE_MODEL}  headless=${HEADLESS}"
+echo "   속도: 물리 스텝=${PHYS_STEP}s  YOLO 스레드=$([[ $YOLO_THREADS == 0 ]] && echo '제한 없음' || echo "$YOLO_THREADS")" \
+     "$([[ $PHYS_STEP == 0.002 && $YOLO_THREADS == 2 ]] && echo '(기본, --accurate 로 끔)')"
 if [[ "$FRONT" != "monitor" ]]; then
   echo "   판정 결과(한국어): 새 터미널에서 ros2 run apc_simulation grade_monitor"
 fi
