@@ -119,6 +119,7 @@ cd ~/apc_ws && bash scripts/run_apc.sh --auto --preview  # 창고 배경 월드 
   [운반 완료] 사과 #12 → 구역 C  (누적 3개)
   [AMR] amr_1  이동 중 → 픽업 위치  대기 작업 1개
   ```
+- **느릴 때**: YOLO·Nav2 를 같이 돌리면 시뮬 속도(RTF)가 0.2~0.3 입니다. `--fast`(물리 스텝 2 ms), `--yolo-threads 2`(YOLO CPU 스레드 제한)로 올릴 수 있습니다. 예: `bash scripts/run_apc.sh --auto --preview --fast --yolo-threads 2`. 시연 영상은 녹화 후 배속 편집을 권장합니다.
 - **Nav2 가 준비될 때까지 20~40초** 로봇이 가만히 있습니다. 그동안 들어온 사과는 대기열에 쌓였다가 차례로 운반됩니다.
 - 지도는 월드에 맞게 자동 선택 (`apc_simulation/maps/apc_world.yaml` / `apc_world_v2_preview.yaml`). AMCL 은 실측 조정값 사용.
 - **등급 레인**: 판정 카메라(x=-2.0) 뒤에 레인 4개가 특(x -1.40, 초록)·상(-1.15, 파랑)·보통(-0.90, 노랑)·비상품(-0.65, 빨강) 순서로 있습니다.
