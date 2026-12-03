@@ -50,7 +50,8 @@ class GraderNode(Node):
         self.declare_parameter('max_diameter_mm', 98.0)
         self.declare_parameter('vote_frames', 5)
         self.declare_parameter('strict_grade_range', True)
-        self.declare_parameter('infer_imgsz', 416)
+        # 학습 해상도와 같게 (416 이면 신뢰도가 0.67 → 0.45 로 떨어져 conf_threshold 경계에 걸림)
+        self.declare_parameter('infer_imgsz', 640)
         self.declare_parameter('log_dir', default_log_dir)
         # 크기 등급 결합 (최종 등급 = YOLO 품질 등급과 지름 크기 등급 중 낮은 쪽, grading.py 참고)
         self.declare_parameter('size_grading', True)
@@ -100,7 +101,10 @@ class GraderNode(Node):
         image_qos = QoSProfile(
             history=HistoryPolicy.KEEP_LAST,
             depth=1,
-            reliability=ReliabilityPolicy.BEST_EFFORT,
+            # RELIABLE: ros_gz_bridge 카메라는 RELIABLE 발행. BEST_EFFORT 로 받으면 640×480 영상
+            # (약 0.9 MB) 이 대부분 버려져 12-03 실측 20초 297장 → 35장, 8분 판정 0건.
+            # depth=1 은 그대로 → 추론이 밀려도 최신 프레임만 처리
+            reliability=ReliabilityPolicy.RELIABLE,
         )
         self.subscription = self.create_subscription(
             Image, self.image_topic, self.image_callback, image_qos
