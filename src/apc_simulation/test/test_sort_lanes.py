@@ -5,7 +5,8 @@ import pytest
 
 from apc_simulation.sort_lanes import (
     apples_from_view, BELT_HALF, bin_arrival_delay, contact_x, gate_span, GATE_LIFT, GRADE_WINDOW,
-    LANE_BY_GRADE, LaneBins, LANES, OFF_BELT_Y, SORTER_CAM, SORTER_CAM_FAR, SortPlanner,
+    LANE_BY_GRADE, LaneBins, APPLE_R_MAX, gate_block_time, LANES, OFF_BELT_Y, SORTER_CAM,
+    SORTER_CAM_FAR, SortPlanner,
 )
 
 BELT = 0.3        # m/s
@@ -163,3 +164,27 @@ def test_gate_released_as_failed_when_apple_vanishes_on_belt():
 def test_bin_arrival_delay():
     assert bin_arrival_delay(0.15) == pytest.approx(1.0 / 0.15 + 1.0)   # 레인 1 m ÷ 0.15 m/s + 여유
     assert bin_arrival_delay(0.0) < 200                                  # 0 이어도 무한대 아님
+
+
+def test_late_grade_still_clears_gate():
+    """판정 창 끝에서 판정이 와도, 가장 작은 사과(지름 60 mm)까지 특 게이트가 사과에 닿기 전에 막음."""
+    first = LANES[0]
+    gap = contact_x(first) - GRADE_WINDOW[1] - APPLE_R_MAX      # 사과 앞면 ~ 게이트까지 (y=0)
+    block = gate_block_time(apple_top_gap=0.06) + 0.05          # 내림 + lane_sorter 20 Hz 한 박자
+    assert gap > BELT * block * 1.2, f'여유 {gap:.3f} m < 이동 {BELT * block:.3f} m (+20%)'
+    # #48 트랙 만료(0.55 s) 판정 위치(-1.745) + 지연 2 cm 가 창 안
+    assert -1.745 + 0.02 <= GRADE_WINDOW[1]
+
+
+def test_grade_arriving_late_diverts_immediately():
+    """#48 트랙 만료 0.55 s: 시야 끝 -1.91 에서 16.5 cm 더 간 -1.745 에서 판정이 와도 분류."""
+    p = SortPlanner()
+    p.on_grade(0.0, 0, 70)
+    ev = p.update(0.0, {'apple_0007': (-1.745, 0.0)})
+    assert ev == [('assign', 'apple_0007', 0, 70)]              # 아직 내릴 위치(-1.72) 전
+    ev = p.update(0.1, {'apple_0007': (-1.715, 0.0)})
+    assert ('divert', 'special', 'apple_0007', 0, 70) in ev
+    q = SortPlanner()
+    q.on_grade(0.0, 0, 71)                                      # 창 끝에서 판정 → 그 자리에서 바로 내림
+    ev = q.update(0.0, {'apple_0008': (-1.705, 0.0)})
+    assert ev == [('assign', 'apple_0008', 0, 71), ('divert', 'special', 'apple_0008', 0, 71)]
