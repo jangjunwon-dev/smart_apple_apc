@@ -84,9 +84,9 @@ uint8 GRADE_REJECT  = 3   # 비상품(불량)
 std_msgs/Header header
 string  robot_id
 uint8   state             # 아래 상수
-uint32  current_apple_id  # 운반 중인 사과 (없으면 0)
+uint32  current_apple_id  # 운반 중인 사과 (없으면 0). 일괄 운반이면 묶음의 마지막 사과
 string  target_zone
-uint32  queue_length      # 대기 중인 운반 작업 수
+uint32  queue_length      # 대기 중인 운반 작업 수 (아직 안 실은 사과)
 
 uint8 STATE_IDLE      = 0
 uint8 STATE_LOADING   = 1

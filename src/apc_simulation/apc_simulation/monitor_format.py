@@ -48,24 +48,27 @@ def format_amr(robot_id: str, state: int, current_apple_id: int, target_zone: st
 class DeliveryTracker:
     """AMR 상태 변화에서 하역 완료를 찾아 누적 운반 수를 센다.
 
-    '내리는 중'(3) 이던 사과가 다음 상태에서 사라지면 그 사과의 하역이 끝난 것으로 본다.
+    '내리는 중'(3) 이던 사과가 다음 상태에서 사라지면 그 묶음의 하역이 끝난 것으로 본다.
+    일괄 운반이면 update(..., count=실은 개수) 로 개수를 넘긴다 (AmrStatus 에는 개수 필드가 없음).
     """
 
     def __init__(self) -> None:
-        self.unloading: tuple[int, str] | None = None
+        self.unloading: tuple[int, str, int] | None = None
         self.delivered = 0
 
-    def update(self, state: int, current_apple_id: int, target_zone: str) -> str | None:
+    def update(self, state: int, current_apple_id: int, target_zone: str,
+               count: int = 1) -> str | None:
         """하역이 끝났으면 '[운반 완료] ...' 한 줄, 아니면 None."""
         done = None
         if self.unloading and (state != 3 or current_apple_id != self.unloading[0]):
-            apple_id, zone = self.unloading
-            self.delivered += 1
+            apple_id, zone, n = self.unloading
+            self.delivered += n
             zone = zone.removeprefix('ZONE_') or '?'
-            done = f'[운반 완료] 사과 #{apple_id} → 구역 {zone}  (누적 {self.delivered}개)'
+            what = f'사과 #{apple_id}' if n == 1 else f'사과 {n}개 (#{apple_id} 외)'
+            done = f'[운반 완료] {what} → 구역 {zone}  (누적 {self.delivered}개)'
             self.unloading = None
-        if state == 3 and current_apple_id:
-            self.unloading = (current_apple_id, target_zone)
+        if state == 3 and current_apple_id and not self.unloading:
+            self.unloading = (current_apple_id, target_zone, max(1, count))
         return done
 
 
@@ -93,3 +96,9 @@ def format_sorted(data: str) -> str | None:
     except ValueError:
         return None
     return f'[분류] 사과 #{apple_id} → {grade_name(grade)} 레인'
+
+
+def taken_count(data: str) -> int:
+    """/apc/sim/bin_taken '1;0.041,0.045' → 꺼낸 사과 수 (통이 비었으면 0)."""
+    _, _, tail = data.partition(';')
+    return len([v for v in tail.split(',') if v.strip()])

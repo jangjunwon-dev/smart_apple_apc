@@ -2,6 +2,13 @@
 
 /apc/apple_grade 를 받아 픽업, 등급별 적재 구역 이동, 하역, 픽업 복귀를 반복한다.
 
+일괄 운반 (zones.yaml batch_size > 1):
+- 같은 구역(등급) 사과가 batch_size 개 모이거나 가장 오래된 사과가 batch_timeout_sec 를 넘기면
+  그 등급 통 앞(pickup_<구역>_xy/yaw)으로 가서 최대 batch_max 개를 한 번에 싣고 구역에 하역
+- 하역 뒤 바로 출발할 묶음이 있으면 그 통으로 곧장 가고, 없으면 대기 위치(pickup_xy)로 복귀
+- AmrStatus.current_apple_id 는 묶음의 마지막 사과, queue_length 는 아직 안 실은 작업 수
+- batch_size=1(기본) 이고 구역별 픽업 좌표가 없으면 예전과 같이 1개씩 FIFO
+
 - mock:=true  → Nav2 없이 이동 시간을 흉내 내며 상태만 발행
 - mock:=false → Nav2 NavigateToPose 액션으로 실제 주행
 
@@ -18,12 +25,15 @@ from lifecycle_msgs.msg import State
 from lifecycle_msgs.srv import GetState
 from rclpy.action import ActionClient
 from rclpy.duration import Duration
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from rclpy.task import Future
 
 from apc_interfaces.msg import AmrStatus, AppleGrade
+
+from apc_amr.batching import pick_batch
 
 DEFAULT_ZONE_BY_GRADE = {
     AppleGrade.GRADE_SPECIAL: 'ZONE_A',
@@ -32,6 +42,9 @@ DEFAULT_ZONE_BY_GRADE = {
     AppleGrade.GRADE_REJECT: 'ZONE_R',
 }
 NAV_STATE_QUERY_TIMEOUT_SEC = 2.0
+
+
+HOME = 'home'                 # 대기 위치(pickup_xy) — 구역별 픽업 좌표가 없으면 픽업 위치이기도 함
 
 
 class Travel(Enum):
@@ -51,16 +64,24 @@ class TaskManagerNode(Node):
         self.declare_parameter('pickup_yaw', 0.0)
         self.declare_parameter('loading_sec', 1.0)
         self.declare_parameter('unloading_sec', 1.0)
-        # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y]
+        # 일괄 운반 (1 = 1개씩, 예전 동작)
+        self.declare_parameter('batch_size', 1)
+        self.declare_parameter('batch_max', 0)                # 0 = batch_size 와 같음
+        self.declare_parameter('batch_timeout_sec', 60.0)
+        # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y], pickup_<ID>_xy/yaw: 그 등급 통 앞 (선택)
         for zone in DEFAULT_ZONE_BY_GRADE.values():
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
+            self.declare_parameter(f'pickup_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
+            self.declare_parameter(f'pickup_{zone}_yaw', float('nan'))
 
         self.mock = self.get_parameter('mock').value
         self.robot_id = self.get_parameter('robot_id').value
         self.queue = deque()
+        self.arrived: dict[int, float] = {}   # apple_id → 작업이 들어온 시각 (s)
         self.state = AmrStatus.STATE_IDLE
-        self.current = None          # (apple_id, zone_id)
-        self.at_pickup = False
+        self.current = None          # (apple_id, zone_id) — 묶음이면 마지막 사과
+        self.load: list[int] = []    # 지금 싣고 있는(실을) 사과 id 들
+        self.location = None         # HOME / 구역 id(그 통 앞) / None(이동 중·모름)
         self.travel = None
         self.deadline = self.get_clock().now()
         if not self.mock:
@@ -80,20 +101,61 @@ class TaskManagerNode(Node):
         self.get_logger().info(f'[{mode}] {self.robot_id} 작업 관리 시작')
 
     # ------------------------------------------------------------------
+    @property
+    def at_pickup(self) -> bool:
+        """대기 위치(pickup_xy)에 있는지."""
+        return self.location == HOME
+
+    def _now_sec(self) -> float:
+        return self.get_clock().now().nanoseconds * 1e-9
+
     def _on_grade(self, msg: AppleGrade):
         zone = msg.zone_id or DEFAULT_ZONE_BY_GRADE.get(msg.grade, 'ZONE_R')
         self.queue.append((msg.apple_id, zone))
+        self.arrived[msg.apple_id] = self._now_sec()
         self.get_logger().info(f'작업 추가: apple#{msg.apple_id} → {zone} (대기 {len(self.queue)})')
+
+    def _pickup_key(self, zone: str) -> str:
+        """그 구역 사과를 싣는 곳: 구역별 픽업 좌표가 있으면 구역 id, 없으면 HOME."""
+        try:
+            xy = self.get_parameter(f'pickup_{zone}_xy').value
+        except ParameterUninitializedException:      # zones.yaml 에 없음 (선택 파라미터)
+            return HOME
+        return zone if xy is not None and len(xy) == 2 else HOME
+
+    def _next_batch(self) -> tuple[str, list[int]] | None:
+        size = int(self.get_parameter('batch_size').value)
+        max_n = int(self.get_parameter('batch_max').value) or size
+        return pick_batch(self.queue, self.arrived, self._now_sec(), batch_size=size,
+                          timeout_sec=float(self.get_parameter('batch_timeout_sec').value),
+                          max_n=max_n)
+
+    def _take_batch(self, zone: str, ids: list[int]) -> None:
+        taken = set(ids)
+        self.queue = deque(t for t in self.queue if t[0] not in taken)
+        for apple_id in ids:
+            self.arrived.pop(apple_id, None)
+        self.load = list(ids)
+        self.current = (ids[-1], zone)
+        if len(ids) > 1:
+            self.get_logger().info(
+                f'일괄 운반: {zone} 사과 {len(ids)}개 {ids} (남은 대기 {len(self.queue)})')
+
+    def _start_batch(self, zone: str, ids: list[int]) -> None:
+        self._take_batch(zone, ids)
+        if self.location == self._pickup_key(zone):
+            self._start_loading()
+        else:
+            self._start_travel(Travel.TO_PICKUP)
 
     def _step(self) -> None:
         if self.state == AmrStatus.STATE_IDLE and self.queue:
+            batch = self._next_batch()
+            if batch is None:
+                return
             if not self.mock and not self._nav_is_ready():
                 return
-            self.current = self.queue.popleft()
-            if self.at_pickup:
-                self._start_loading()
-            else:
-                self._start_travel(Travel.TO_PICKUP)
+            self._start_batch(*batch)
             return
 
         if self.get_clock().now() < self.deadline:
@@ -106,21 +168,30 @@ class TaskManagerNode(Node):
         elif self.state == AmrStatus.STATE_UNLOADING:
             if self.mock or self._nav_is_ready():
                 apple_id, zone_id = self.current
-                self.get_logger().info(f'하역 완료: apple#{apple_id} @ {zone_id}')
+                extra = f' 외 {len(self.load) - 1}개' if len(self.load) > 1 else ''
+                self.get_logger().info(f'하역 완료: apple#{apple_id}{extra} @ {zone_id}')
                 self.current = None
-                self._start_travel(Travel.RETURN_TO_PICKUP)
+                self.load = []
+                # 바로 실을 묶음이 다른 통에 있으면 대기 위치를 거치지 않고 곧장 그 통으로
+                batch = self._next_batch()
+                if batch is not None and self._pickup_key(batch[0]) != HOME:
+                    self._take_batch(*batch)
+                    self._start_travel(Travel.TO_PICKUP)
+                else:
+                    self._start_travel(Travel.RETURN_TO_PICKUP)
 
     def _start_loading(self) -> None:
-        self._set_deadline('loading_sec')
+        self._set_deadline('loading_sec', max(1, len(self.load)))
         self._set_state(AmrStatus.STATE_LOADING)
 
-    def _set_deadline(self, parameter_name: str) -> None:
-        duration_sec = self.get_parameter(parameter_name).value
+    def _set_deadline(self, parameter_name: str, count: int = 1) -> None:
+        """parameter_name 초 × count (싣기·내리기는 사과 개수만큼)."""
+        duration_sec = self.get_parameter(parameter_name).value * count
         self.deadline = self.get_clock().now() + Duration(seconds=duration_sec)
 
     def _start_travel(self, travel: Travel) -> None:
         self.travel = travel
-        self.at_pickup = False
+        self.location = None
         if self.mock:
             self._set_deadline('mock_travel_sec')
         self._set_state(AmrStatus.STATE_MOVING)
@@ -131,14 +202,14 @@ class TaskManagerNode(Node):
         travel = self.travel
         self.travel = None
         if travel is Travel.TO_ZONE:
-            self._set_deadline('unloading_sec')
+            self._set_deadline('unloading_sec', max(1, len(self.load)))
             self._set_state(AmrStatus.STATE_UNLOADING)
+        elif travel is Travel.TO_PICKUP:
+            self.location = self._pickup_key(self.current[1])
+            self._start_loading()
         else:
-            self.at_pickup = True
-            if travel is Travel.TO_PICKUP:
-                self._start_loading()
-            else:
-                self._set_state(AmrStatus.STATE_IDLE)
+            self.location = HOME
+            self._set_state(AmrStatus.STATE_IDLE)
 
     def _nav_is_ready(self) -> bool:
         # 액션 서버는 bt_navigator가 비활성 상태일 때도 발견될 수 있다.
@@ -174,6 +245,12 @@ class TaskManagerNode(Node):
             coordinate_parameter = f'zone_{self.current[1]}_xy'
         else:
             yaw = self.get_parameter('pickup_yaw').value
+            if self.travel is Travel.TO_PICKUP and self._pickup_key(self.current[1]) != HOME:
+                zone = self.current[1]
+                coordinate_parameter = f'pickup_{zone}_xy'
+                zone_yaw = self.get_parameter(f'pickup_{zone}_yaw').value
+                if isfinite(zone_yaw):
+                    yaw = zone_yaw
         xy = self.get_parameter_or(coordinate_parameter).value
         if xy is None or len(xy) != 2 or not all(isfinite(value) for value in xy):
             self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다')

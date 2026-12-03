@@ -17,6 +17,9 @@ MAPS = os.path.join(PKG, 'maps')
 # 로봇 시작 위치(amr_robot.py), 픽업 위치·구역 중심(apc_amr/config/zones.yaml)은 비어 있어야 함
 START = (1.5, 0.0)
 PICKUP = (1.0, 0.0)
+# 등급 통 앞 픽업 (apc_amr/config/zones.yaml pickup_<구역>_xy) — 로봇 반경 약 0.21 m + 여유
+BIN_PICKUPS = [(-1.40, -2.05), (-1.15, -2.05), (-0.90, -2.05), (-0.65, -2.05)]
+BIN_PICKUP_CLEARANCE = 0.4
 ZONES = [(4.0, 2.0), (4.0, 0.0), (4.0, -2.0), (0.0, -3.0)]
 
 
@@ -61,6 +64,19 @@ def test_start_and_zones_are_free(world_grid):
     for dx in (-0.25, 0.25):
         for dy in (-0.25, 0.25):
             assert not g.is_occupied(START[0] + dx, START[1] + dy)
+
+
+def test_bin_pickups_have_room_for_robot(world_grid):
+    """등급 통 앞 픽업 자리: 로봇 중심에서 BIN_PICKUP_CLEARANCE 안에 장애물이 없어야 함."""
+    name, g = world_grid
+    r = BIN_PICKUP_CLEARANCE
+    for x, y in BIN_PICKUPS:
+        for i in range(-8, 9):
+            for j in range(-8, 9):
+                dx, dy = r * i / 8, r * j / 8
+                if dx * dx + dy * dy <= r * r:
+                    assert not g.is_occupied(x + dx, y + dy), \
+                        f'{name}: 픽업 ({x}, {y}) 근처 ({x + dx:.2f}, {y + dy:.2f}) 막힘'
 
 
 def test_conveyor_is_obstacle(world_grid):
