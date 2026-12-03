@@ -37,7 +37,7 @@
 #   3. 이전 실행에서 남은 Gazebo 프로세스가 있으면 경고
 #   4. 비전 모델(apple_grader.pt)이 없으면 자동으로 --mock-vision 으로 전환
 #   5. ros2 launch apc_bringup apc_all.launch.py 실행
-#      (기본: 백그라운드로 띄우고 이 터미널은 키보드 조종 / --no-teleop: 이 터미널에서 실행)
+#      (항상 백그라운드 새 세션으로 띄우고 이 터미널은 키보드 조종 / 모니터(--auto) / 로그(--no-teleop))
 #
 # 판정 결과 보기 (새 터미널, 한국어):
 #   source /opt/ros/lyrical/setup.bash && source ~/apc_ws/install/setup.bash
@@ -180,44 +180,77 @@ if [[ "$FRONT" != "monitor" ]]; then
   echo "   판정 결과(한국어): 새 터미널에서 ros2 run apc_simulation grade_monitor"
 fi
 
-if [[ "$FRONT" == "none" ]]; then
-  exec ros2 launch apc_bringup apc_all.launch.py "${LAUNCH_ARGS[@]}"
-fi
-
-# ---------- 시뮬은 백그라운드, 이 터미널은 키보드 조종 ----------
+# ---------- 시뮬은 항상 백그라운드 (새 세션), 이 터미널은 조종·모니터·로그 ----------
+# 예전에는 조종 없이(--no-teleop) 실행하면 ros2 launch 를 그대로 exec 했는데, 종료 신호를 받은 launch 가
+# "This event loop is already running" 오류로 멈춰 30분 넘게 안 꺼지는 일이 있었음 (12-03, 4회 연속)
+# → 모든 모드에서 같은 cleanup(단계별 종료 + 시간 제한)으로 정리
 LOG_DIR="$ROOT/log/run_apc"          # log/ 는 커밋 제외 폴더
 mkdir -p "$LOG_DIR"
 LOG_FILE="$LOG_DIR/$(date +%Y%m%d_%H%M%S).log"
 ln -sfn "$LOG_FILE" "$LOG_DIR/latest.log"
 
-# setsid: 새 세션으로 띄워서 이 터미널의 Ctrl+C 가 직접 가지 않게 하고, 종료는 아래 cleanup 이 담당
-setsid ros2 launch apc_bringup apc_all.launch.py "${LAUNCH_ARGS[@]}" >"$LOG_FILE" 2>&1 &
+# 종료 순서: ros2 launch 는 SIGINT(Ctrl+C)를 받아야 하위 노드·Gazebo 를 차례로 정리함
+#   (SIGTERM 은 "orphaned processes" 경고만 남기고 launch 혼자 끝남 — 12-03 실측, 자식 전부 고아)
+# sigterm/sigkill_timeout: launch 가 하위 노드에 SIGINT 뒤 SIGTERM·SIGKILL 을 보내기까지 기다리는 시간(기본 5 s)
+# setsid: 새 세션 → 이 터미널의 Ctrl+C 가 노드에 직접(두 번) 가지 않게 하고, 종료는 아래 cleanup 이 한 번만 담당
+# python3 -c ... execvp: 백그라운드·비대화형으로 시작된 프로세스는 SIGINT 가 '무시'로 물려받아질 수 있어
+#   (bash 는 이를 되돌리지 못함) launch 직전에 SIGINT 를 기본 동작으로 되돌리고 실행
+setsid python3 -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' \
+  ros2 launch apc_bringup apc_all.launch.py "${LAUNCH_ARGS[@]}" \
+  sigterm_timeout:=3 sigkill_timeout:=3 >"$LOG_FILE" 2>&1 &
 LAUNCH_PID=$!
+
+group_alive() { kill -0 -- "-$LAUNCH_PID" 2>/dev/null; }
+launch_alive() { kill -0 "$LAUNCH_PID" 2>/dev/null; }
+
+# 세션 안 남은 프로세스 이름 (강제 종료 때 무엇이 안 꺼졌는지 보여 줌)
+survivors() { ps -o comm= -s "$LAUNCH_PID" 2>/dev/null | sort | uniq -c | tr -s ' ' | paste -sd ',' -; }
+
+wait_until() {                               # wait_until <검사 함수> <최대 초>
+  local i
+  for ((i = 0; i < $2 * 2; i++)); do
+    "$1" || return 0
+    sleep 0.5
+  done
+  return 1
+}
 
 cleanup() {
   trap - EXIT INT TERM
-  if kill -0 "$LAUNCH_PID" 2>/dev/null; then
-    echo "⏹  시뮬 종료 중..."
-    # 스크립트의 백그라운드 프로세스는 SIGINT 를 무시하므로 SIGTERM 으로 launch 에 종료 요청
-    # (ros2 launch 는 SIGTERM 도 Ctrl+C 와 같이 하위 노드·Gazebo 를 차례로 정리함)
-    kill -TERM "$LAUNCH_PID" 2>/dev/null || true
-    for _ in $(seq 1 30); do                 # 최대 15초 대기
-      kill -0 "$LAUNCH_PID" 2>/dev/null || break
-      sleep 0.5
-    done
-    kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true   # 남은 것 강제 정리
+  if group_alive; then
+    echo "⏹  시뮬 종료 중... (보통 5~10초, 최대 약 20초)"
+    # 1) Ctrl+C 와 같은 SIGINT 를 launch 에 → launch 가 노드에 SIGINT → 3 s → SIGTERM → 3 s → SIGKILL
+    kill -INT "$LAUNCH_PID" 2>/dev/null || true
+    wait_until launch_alive 12 || true      # launch 가 끝나면 바로 다음 단계로
+    wait_until group_alive 2 || true
+    # 2) 남은 프로세스(launch 가 멈췄거나 정리 못 한 것)에 세션 전체 SIGINT → SIGTERM
+    if group_alive; then
+      echo "   남은 프로세스 정리 중: $(survivors)"
+      kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
+      wait_until group_alive 3 || true
+      if group_alive; then
+        kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
+        wait_until group_alive 3 || true
+      fi
+    fi
+    # 3) 그래도 남으면 강제 종료
+    if group_alive; then
+      echo "   강제 종료 (SIGKILL): $(survivors)"
+      kill -KILL -- "-$LAUNCH_PID" 2>/dev/null || true
+    fi
   fi
   echo "   launch 로그: $LOG_FILE"
 }
 trap cleanup EXIT
+# Ctrl+C(대화형) 또는 kill -TERM <run_apc.sh PID>(다른 프로그램에서 종료할 때) → cleanup
 trap 'exit 130' INT TERM
 
 echo "   launch 로그: $LOG_FILE  (다른 터미널에서 보기: tail -f $LOG_DIR/latest.log)"
-if [[ "$FRONT" == "monitor" ]]; then
-  echo "⏳ 시뮬·Nav2 시작 중... Nav2 가 준비되면(20~40초) 로봇이 스스로 움직입니다. 종료: Ctrl+C"
-else
-  echo "⏳ 시뮬 시작 중... (Gazebo 창이 뜨면 이 터미널을 클릭하고 키를 누르세요)"
-fi
+case "$FRONT" in
+  monitor) echo "⏳ 시뮬·Nav2 시작 중... Nav2 가 준비되면(20~40초) 로봇이 스스로 움직입니다. 종료: Ctrl+C" ;;
+  teleop)  echo "⏳ 시뮬 시작 중... (Gazebo 창이 뜨면 이 터미널을 클릭하고 키를 누르세요)" ;;
+  *)       echo "⏳ 시뮬 시작 중... 아래에 launch 로그를 보여 줍니다. 종료: Ctrl+C (다른 프로그램에서는 kill -TERM $$)" ;;
+esac
 sleep 3
 if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
   echo "❌ 시뮬이 바로 종료됐습니다. 로그 마지막 부분:" >&2
@@ -226,9 +259,11 @@ if ! kill -0 "$LAUNCH_PID" 2>/dev/null; then
 fi
 
 set +e
-if [[ "$FRONT" == "monitor" ]]; then
-  ros2 run apc_simulation grade_monitor
-else
-  ros2 run apc_simulation amr_teleop
-fi
+case "$FRONT" in
+  monitor) ros2 run apc_simulation grade_monitor ;;
+  teleop)  ros2 run apc_simulation amr_teleop ;;
+  *)       # launch 가 끝날 때까지 로그를 이 터미널에 (launch 가 스스로 끝나면 같이 끝남)
+           tail -n +1 -f --pid="$LAUNCH_PID" "$LOG_FILE" & TAIL_PID=$!
+           wait "$TAIL_PID" ;;
+esac
 set -e
