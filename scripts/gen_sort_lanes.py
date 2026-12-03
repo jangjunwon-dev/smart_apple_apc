@@ -26,8 +26,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'src', 'apc_simulation'))
 from apc_simulation.sort_lanes import (  # noqa: E402
-    BELT_HALF, DIVERT_ANGLE, GAP, gate_span, GATE_LIFT, gate_topic, LANE_BELT_LEN, LANES,
-    SORTER_CAM, SORTER_CAM_FAR)
+    BELT_HALF, DIVERT_ANGLE, GAP, GATE_CMD_MAX, GATE_LIFT, GATE_P_GAIN, gate_span, gate_topic,
+    LANE_BELT_LEN, LANES, SORTER_CAM, SORTER_CAM_FAR)
 
 WORLD = os.path.join(ROOT, 'src', 'apc_simulation', 'worlds', 'apc_world.sdf')
 CONV_X, CONV_HALF = -2.0, 1.5        # 컨베이어 모델 중심 x, 반길이
@@ -192,9 +192,9 @@ def lanes_block() -> str:
         <joint_name>lift</joint_name>
         <topic>{gate_topic(ln)}</topic>
         <use_velocity_commands>true</use_velocity_commands>
-        <p_gain>8</p_gain>
-        <cmd_max>1.0</cmd_max>
-        <cmd_min>-1.0</cmd_min>
+        <p_gain>{GATE_P_GAIN:g}</p_gain>
+        <cmd_max>{GATE_CMD_MAX:.1f}</cmd_max>
+        <cmd_min>{-GATE_CMD_MAX:.1f}</cmd_min>
       </plugin>
     </model>
 '''
