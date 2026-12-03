@@ -231,9 +231,9 @@ class GraderNode(Node):
         for existing_id, buf in self.track_buffers.items():
             px, py = buf['last_pos']
             dt = max(0.0, now - buf['last_seen'])
-            if dt > 0.35:
+            if dt > 0.55:
                 continue
-            max_jump_px = min(220.0, max(75.0, 260.0 * dt + 45.0))
+            max_jump_px = min(260.0, max(95.0, 320.0 * dt + 55.0))
             dist = math.hypot(cx - px, cy - py)
             if dist < max_jump_px and dist < best_dist:
                 best_dist = dist
@@ -256,11 +256,19 @@ class GraderNode(Node):
             return
         if any(math.hypot(cx - px, cy - py) < 45.0 for (_, px, py) in self.recent_events):
             self.graded_ids.add(track_id)
+            self.get_logger().info(
+                f'[판정제외] ID={track_id} ({len(buf["samples"])}프레임) | '
+                f'사유=최근 판정 위치 중복(45px 이내, pos=({cx:.0f},{cy:.0f}))'
+            )
             return
 
         samples = buf['samples']
         best_conf = max(s[2] for s in samples)
         if best_conf < self.conf_threshold:
+            self.get_logger().info(
+                f'[판정제외] ID={track_id} ({len(samples)}프레임) | '
+                f'사유=신뢰도 미달(best_conf={best_conf:.2f} < {self.conf_threshold:.2f})'
+            )
             return
 
         # 1) 지름: 그림자 한쪽 축 연장을 배제하기 위해 단축(min(w, h)) 기반 샘플들의 중앙값 사용
@@ -363,6 +371,10 @@ class GraderNode(Node):
                     aspect = max(bw, bh) / min(bw, bh)
                     diameter_mm = min(bw, bh) * self.mm_per_pixel
                     if aspect > 1.35 or diameter_mm > self.max_sample_diameter_mm:
+                        self.get_logger().debug(
+                            f'[샘플제외] ID={track_id} | aspect={aspect:.2f} (제한 1.35), '
+                            f'diam={diameter_mm:.1f}mm (제한 {self.max_sample_diameter_mm:.1f}mm)'
+                        )
                         continue
 
                     buf = self.track_buffers.setdefault(
@@ -382,10 +394,15 @@ class GraderNode(Node):
 
         # 시야에서 완전히 사라진 미확정 버퍼 정리 및 확정 발행
         stale_ids = [
-            tid for tid, buf in self.track_buffers.items()
-            if (now - buf['last_seen']) > 0.35
+            (tid, now - buf['last_seen'], len(buf['samples']))
+            for tid, buf in self.track_buffers.items()
+            if (now - buf['last_seen']) > 0.55
         ]
-        for tid in stale_ids:
+        for tid, dt_stale, sample_cnt in stale_ids:
+            self.get_logger().info(
+                f'[트랙만료] ID={tid} | 미관측 dt={dt_stale:.2f}s > 0.55s '
+                f'(누적 {sample_cnt}프레임 -> 확정 시도)'
+            )
             self._finalize_track(tid, infer_ms, now)
 
 
