@@ -227,7 +227,7 @@ class GraderNode(Node):
         for existing_id, buf in self.track_buffers.items():
             px, py = buf['last_pos']
             dt = max(0.0, now - buf['last_seen'])
-            if dt > 1.2:
+            if dt > 0.35:
                 continue
             max_jump_px = min(220.0, max(75.0, 260.0 * dt + 45.0))
             dist = math.hypot(cx - px, cy - py)
@@ -330,7 +330,10 @@ class GraderNode(Node):
         infer_ms = (time.perf_counter() - t0) * 1000.0
 
         now = self._msg_time_sec(msg)
-        self.recent_events = [(t, px, py) for (t, px, py) in self.recent_events if 0.0 <= (now - t) < 1.5]
+        self.recent_events = [
+            (t, px, py) for (t, px, py) in self.recent_events
+            if 0.0 <= (now - t) < 1.5
+        ]
 
         if results and results[0].boxes is not None:
             for box in results[0].boxes:
@@ -376,7 +379,7 @@ class GraderNode(Node):
         # 시야에서 완전히 사라진 미확정 버퍼 정리 및 확정 발행
         stale_ids = [
             tid for tid, buf in self.track_buffers.items()
-            if (now - buf['last_seen']) > 1.2
+            if (now - buf['last_seen']) > 0.35
         ]
         for tid in stale_ids:
             self._finalize_track(tid, infer_ms, now)
