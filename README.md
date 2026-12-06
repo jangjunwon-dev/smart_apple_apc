@@ -160,6 +160,7 @@ cd ~/apc_ws && bash scripts/run_apc.sh --auto --preview  # 창고 배경 월드 
   ros2 run apc_simulation amr_teleop --ros-args -p linear_speed:=0.15 -p angular_speed:=0.8
   ```
 - 조종 없이 예전처럼 로그를 터미널에 보고 싶으면 `bash scripts/run_apc.sh --no-teleop`
+- **종료**: 어느 모드든 `Ctrl+C` 한 번이면 약 20초 안에 Gazebo·Nav2 까지 모두 정리됩니다(안 꺼지는 프로세스는 강제 종료). 스크립트·Claude Code 처럼 다른 프로그램에서 끌 때는 `kill -TERM <run_apc.sh PID>` (백그라운드로 띄운 스크립트는 SIGINT 를 무시할 수 있음)
 - 조종 중 launch 로그는 `log/run_apc/latest.log` (다른 터미널에서 `tail -f log/run_apc/latest.log`)
 
 **안 될 때**
