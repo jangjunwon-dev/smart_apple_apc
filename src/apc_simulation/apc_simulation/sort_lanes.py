@@ -45,8 +45,26 @@ LANE_BELT_LEN = 1.0                    # m, 레인 벨트 길이 (경사 따라,
 OFF_BELT_Y = -0.3                      # 사과 y 가 이보다 작으면 주 벨트를 벗어나 레인에 들어간 것
 SORTER_CAM = (-2.3, 0.0, 0.86)         # 논리 카메라 위치 (+x 를 봄, 벨트 위 사과 중심 높이)
 SORTER_CAM_FAR = 1.85                  # → x -2.28 ~ -0.45 를 봄
-GRADE_WINDOW = (-2.2, -1.75)           # 판정을 붙일 사과 위치 범위 (카메라 x=-2.0 앞뒤)
+# 판정을 붙일 사과 위치 범위 (카메라 x=-2.0 앞뒤). 위쪽 끝은 특 레인 게이트가 사과에 닿기 전에 막을 수 있는
+# 마지막 위치: 비전이 투표 프레임을 못 채운 트랙은 시야(x≈-1.91)를 벗어나고 트랙 만료(#48: 0.55 s) 뒤
+# x≈-1.745(+ 지연 약 2 cm)에서 판정 → -1.75 였을 때는 '판정이 늦음'으로 버려짐 → -1.70
+# (게이트 내림 시간과의 여유는 test_late_grade_still_clears_gate 가 계산)
+GRADE_WINDOW = (-2.2, -1.70)
+GATE_P_GAIN = 8.0                      # 게이트 JointPositionController (월드 생성기가 같은 값 사용)
+GATE_CMD_MAX = 1.0                     # m/s, 게이트 속도 상한
+APPLE_R_MAX = 0.05                     # m, 사과 반지름 상한 (apple_carry.RADIUS_RANGE)
 APPLE_PREFIX = 'apple_'
+
+
+def gate_block_time(apple_top_gap: float, dt: float = 0.001) -> float:
+    """들린 게이트(바닥이 벨트 위 GATE_LIFT+0.005)가 내려와 바닥이 사과 윗면보다 낮아질 때까지 걸리는 시간(s).
+    apple_top_gap: 벨트 위 사과 높이(m). 속도 = min(cmd_max, p_gain × 남은 거리) 로 적분."""
+    pos, t = 0.0, 0.0                      # 내려온 거리
+    need = GATE_LIFT + 0.005 - apple_top_gap
+    while pos < need and t < 5.0:
+        pos += min(GATE_CMD_MAX, GATE_P_GAIN * (GATE_LIFT - pos)) * dt
+        t += dt
+    return t
 
 
 def gate_span(lane: Lane) -> tuple[float, float]:
