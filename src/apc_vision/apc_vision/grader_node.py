@@ -331,10 +331,8 @@ class GraderNode(Node):
         # 경계선 부근 추론 연속성을 위해 내부 탐색 임계값은 낮추고 최종 확정 시 conf_threshold 적용
         infer_conf = min(self.conf_threshold, 0.35)
         t0 = time.perf_counter()
-        results = self.model.track(
+        results = self.model.predict(
             frame,
-            persist=True,
-            tracker='bytetrack.yaml',
             conf=infer_conf,
             imgsz=self.infer_imgsz,
             verbose=False,
