@@ -6,6 +6,7 @@
 #   bash scripts/run_apc.sh                     # 기본 월드 + 실제 YOLO 판정 + 바로 키보드로 로봇 조종
 #   bash scripts/run_apc.sh --auto              # Nav2 자동 운반 (판정 → 구역 하역 → 복귀), 이 터미널은 한국어 모니터
 #   bash scripts/run_apc.sh --auto --preview    # 시연: 창고 배경 월드에서 자동 운반
+#   bash scripts/run_apc.sh --auto --amrs 2     # AMR 2대 (1번: 특·상, 2번: 보통·비상품)
 #   bash scripts/run_apc.sh --no-teleop         # 키보드 조종 없이 launch 로그를 이 터미널에 출력
 #   bash scripts/run_apc.sh --preview           # 창고 배경 월드 (시연용, 더 무거움)
 #   bash scripts/run_apc.sh --mock-vision       # YOLO 없이 무작위 등급 (모델 파일 없을 때)
@@ -50,7 +51,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 MODEL_PATH="${HOME}/apc_ws/models/apple_grader.pt"   # grader_node 의 model_path 기본값과 같음
 
 usage() {
-  sed -n '5,32p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '5,33p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit "${1:-0}"
 }
 
@@ -64,6 +65,7 @@ TELEOP=1
 AMR_MOCK="true"
 PHYS_STEP="0.002"      # 기본: 빠르게 (--accurate 로 끔)
 YOLO_THREADS="2"
+AMR_COUNT="1"
 EXTRA_ARGS=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -78,6 +80,7 @@ while [[ $# -gt 0 ]]; do
     --accurate)    PHYS_STEP="0.001"; YOLO_THREADS="0" ;;
     --step)        PHYS_STEP="${2:?--step 뒤에 초 단위 값 (예: 0.002)}"; shift ;;
     --yolo-threads) YOLO_THREADS="${2:?--yolo-threads 뒤에 개수 (예: 2)}"; shift ;;
+    --amrs)        AMR_COUNT="${2:?--amrs 뒤에 로봇 수 (예: 2)}"; shift ;;
     -h|--help)     usage 0 ;;
     --)            shift; EXTRA_ARGS=("$@"); break ;;
     *) echo "❌ 모르는 옵션: $1" >&2; usage 1 ;;
@@ -159,7 +162,8 @@ fi
 
 # ---------- 실행 ----------
 LAUNCH_ARGS=(world:="$WORLD" headless:="$HEADLESS" apple_model:="$APPLE_MODEL"
-             vision_mock:="$VISION_MOCK" amr_mock:="$AMR_MOCK" "${EXTRA_ARGS[@]}")
+             vision_mock:="$VISION_MOCK" amr_mock:="$AMR_MOCK" amr_count:="$AMR_COUNT"
+             "${EXTRA_ARGS[@]}")
 # 로봇을 안 띄우면 조종할 것이 없음
 for a in "${EXTRA_ARGS[@]}"; do
   [[ "$a" == "spawn_amr:=false" ]] && TELEOP=0
@@ -173,7 +177,7 @@ if [[ "$TELEOP" -eq 1 ]]; then
 fi
 
 echo "🚀 월드=${WORLD}  비전=$([[ $VISION_MOCK == true ]] && echo mock || echo YOLO)  " \
-     "AMR=$([[ $AMR_MOCK == true ]] && echo mock || echo 'Nav2 자동')  사과=${APPLE_MODEL}  headless=${HEADLESS}"
+     "AMR=$([[ $AMR_MOCK == true ]] && echo mock || echo 'Nav2 자동') ${AMR_COUNT}대  사과=${APPLE_MODEL}  headless=${HEADLESS}"
 echo "   속도: 물리 스텝=${PHYS_STEP}s  YOLO 스레드=$([[ $YOLO_THREADS == 0 ]] && echo '제한 없음' || echo "$YOLO_THREADS")" \
      "$([[ $PHYS_STEP == 0.002 && $YOLO_THREADS == 2 ]] && echo '(기본, --accurate 로 끔)')"
 if [[ "$FRONT" != "monitor" ]]; then
@@ -261,7 +265,12 @@ fi
 set +e
 case "$FRONT" in
   monitor) ros2 run apc_simulation grade_monitor ;;
-  teleop)  ros2 run apc_simulation amr_teleop ;;
+  teleop)  # 로봇 여러 대면 1번 로봇(/amr_1/cmd_vel)을 조종
+           if [[ "$AMR_COUNT" -gt 1 ]]; then
+             ros2 run apc_simulation amr_teleop --ros-args -p cmd_vel_topic:=/amr_1/cmd_vel
+           else
+             ros2 run apc_simulation amr_teleop
+           fi ;;
   *)       # launch 가 끝날 때까지 로그를 이 터미널에 (launch 가 스스로 끝나면 같이 끝남)
            tail -n +1 -f --pid="$LAUNCH_PID" "$LOG_FILE" & TAIL_PID=$!
            wait "$TAIL_PID" ;;

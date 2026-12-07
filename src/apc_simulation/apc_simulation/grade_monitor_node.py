@@ -23,7 +23,11 @@ from std_msgs.msg import String
 
 from apc_simulation.monitor_format import (
     DeliveryTracker, format_amr, format_grade, format_sorted, GradeTally, taken_count,
+    taken_grade,
 )
+
+# 등급 → 구역 (task_manager 기본값과 같음): 통에서 꺼낸 개수를 그 구역을 싣는 로봇에 붙임
+ZONE_BY_GRADE = {0: 'ZONE_A', 1: 'ZONE_B', 2: 'ZONE_C', 3: 'ZONE_R'}
 
 
 class GradeMonitorNode(Node):
@@ -33,20 +37,21 @@ class GradeMonitorNode(Node):
         self.declare_parameter('summary_every', 5)      # 사과 N개마다 누적 요약 (0 = 안 함)
         self.summary_every = int(self.get_parameter('summary_every').value)
         self.tally = GradeTally()
-        self.last_amr = None
+        self.last_amr: dict[str, str] = {}                 # 로봇 → 마지막 출력 줄
         self.delivery = DeliveryTracker()
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.create_subscription(String, '/apc/sim/sorted', self._on_sorted, 10)
         self.create_subscription(String, '/apc/sim/bin_taken', self._on_taken, 10)
-        self.load_count = 1                                # 최근 적재 개수 (일괄 운반)
-        self.last_state = None
+        self.load_count: dict[str, int] = {}               # 구역 → 최근 적재 개수 (일괄 운반)
+        self.last_state: dict[str, int] = {}               # 로봇 → 마지막 상태
         if bool(self.get_parameter('show_amr').value):
             self.create_subscription(AmrStatus, '/apc/amr_status', self._on_amr, 10)
         print('사과 판정 결과를 기다리는 중... (Ctrl+C 로 종료)', flush=True)
 
     def _on_taken(self, msg: String) -> None:
         n = taken_count(msg.data)
-        self.load_count = max(1, n)
+        zone = ZONE_BY_GRADE.get(taken_grade(msg.data), '')
+        self.load_count[zone] = max(1, n)
         if n > 1:
             print(f'[적재] 등급 통에서 사과 {n}개를 한 번에 실음', flush=True)
 
@@ -65,18 +70,19 @@ class GradeMonitorNode(Node):
             print(self.tally.summary(), flush=True)
 
     def _on_amr(self, msg: AmrStatus) -> None:
-        line = format_amr(msg.robot_id, msg.state, msg.current_apple_id, msg.target_zone,
+        robot = msg.robot_id
+        line = format_amr(robot, msg.state, msg.current_apple_id, msg.target_zone,
                           msg.queue_length)
-        if msg.state == 1 and self.last_state != 1:          # 새 적재 시작 → 개수는 bin_taken 으로
-            self.load_count = 1
-        self.last_state = msg.state
+        if msg.state == 1 and self.last_state.get(robot) != 1:   # 새 적재 → 개수는 bin_taken 으로
+            self.load_count[msg.target_zone] = 1
+        self.last_state[robot] = msg.state
         done = self.delivery.update(msg.state, msg.current_apple_id, msg.target_zone,
-                                    self.load_count)
+                                    self.load_count.get(msg.target_zone, 1), robot)
         if done:
             print(done, flush=True)
-        if line != self.last_amr:                         # 1 Hz 반복 발행은 바뀔 때만 출력
+        if line != self.last_amr.get(robot):               # 1 Hz 반복 발행은 바뀔 때만 출력
             print(line, flush=True)
-            self.last_amr = line
+            self.last_amr[robot] = line
 
 
 def main(args=None) -> None:

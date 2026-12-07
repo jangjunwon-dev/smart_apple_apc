@@ -79,6 +79,25 @@ def test_bin_pickups_have_room_for_robot(world_grid):
                         f'{name}: 픽업 ({x}, {y}) 근처 ({x + dx:.2f}, {y + dy:.2f}) 막힘'
 
 
+def test_fleet_positions_are_free(world_grid):
+    """로봇 여러 대(amr_count:=2): 시작 위치(amr_fleet.py), 대기·통 앞 위치(apc_amr fleet.yaml)."""
+    import yaml
+
+    from apc_simulation.amr_fleet import FLEET_POSES
+    name, g = world_grid
+    fleet_yaml = os.path.join(os.path.dirname(PKG), 'apc_amr', 'config', 'fleet.yaml')
+    with open(fleet_yaml, encoding='utf-8') as f:
+        robots = yaml.safe_load(f)
+    points = [(x, y) for _, x, y, _ in FLEET_POSES]
+    for cfg in robots.values():
+        points += [tuple(v) for k, v in cfg.items() if k.endswith('_xy')]
+    for x, y in points:
+        for dx in (-0.25, 0.0, 0.25):
+            for dy in (-0.25, 0.0, 0.25):
+                assert not g.is_occupied(x + dx, y + dy), \
+                    f'{name}: ({x}, {y}) 근처 ({x + dx:.2f}, {y + dy:.2f}) 막힘'
+
+
 def test_conveyor_is_obstacle(world_grid):
     name, g = world_grid
     assert g.is_occupied(-2.0, 0.0), f'{name}: 컨베이어가 지도에 없음'

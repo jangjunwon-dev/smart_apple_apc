@@ -7,6 +7,7 @@ ros2 launch apc_simulation sim.launch.py world:=apc_world_v2_preview.sdf   # 미
 ros2 launch apc_simulation sim.launch.py apple_model:=sphere   # 단색 구 외형 (기본은 ycb)
 ros2 launch apc_simulation sim.launch.py spawn_amr:=false      # AMR 로봇 없이
 ros2 launch apc_simulation sim.launch.py amr_x:=1.0 amr_y:=-1.0 amr_yaw:=1.57   # AMR 시작 위치
+ros2 launch apc_simulation sim.launch.py amr_count:=2      # AMR 2대 (/amr_1/..., /amr_2/...)
   - world: worlds/ 안의 파일 이름 또는 절대 경로 (기본 apc_world.sdf)
   - spawn_amr: AMR(TurtleBot3 Waffle, 임시) 스폰 + /cmd_vel·/odom·/scan·/tf 브리지 (launch/amr.launch.py)
   - amr_x, amr_y, amr_yaw: AMR 시작 위치 [m, rad] (기본 1.5, 0.0, 0.0 — apc_simulation/amr_robot.py)
@@ -64,7 +65,7 @@ def generate_launch_description():
     amr = IncludeLaunchDescription(
         PythonLaunchDescriptionSource(os.path.join(pkg_sim, 'launch', 'amr.launch.py')),
         launch_arguments={name: LaunchConfiguration(name)
-                          for name in ('amr_x', 'amr_y', 'amr_yaw')}.items(),
+                          for name in ('amr_count', 'amr_x', 'amr_y', 'amr_yaw')}.items(),
         condition=IfCondition(LaunchConfiguration('spawn_amr')),
     )
 
@@ -131,6 +132,8 @@ def generate_launch_description():
                               description='사과 외형: ycb(YCB 3D 스캔 메시) | sphere(단색 구)'),
         DeclareLaunchArgument('spawn_amr', default_value='true',
                               description='AMR 로봇 스폰 + 브리지 + robot_state_publisher 실행 여부'),
+        DeclareLaunchArgument('amr_count', default_value='1',
+                              description='AMR 대수 (2 = 로봇별 /amr_<n>/ 네임스페이스, amr_fleet.py)'),
         DeclareLaunchArgument('amr_x', default_value=amr_robot.DEFAULT_X,
                               description='AMR 시작 x [m] (월드 좌표)'),
         DeclareLaunchArgument('amr_y', default_value=amr_robot.DEFAULT_Y,

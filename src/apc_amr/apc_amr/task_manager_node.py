@@ -9,6 +9,11 @@
 - AmrStatus.current_apple_id 는 묶음의 마지막 사과, queue_length 는 아직 안 실은 작업 수
 - batch_size=1(기본) 이고 구역별 픽업 좌표가 없으면 예전과 같이 1개씩 FIFO
 
+여러 대 (apc_all amr_count:=2, config/fleet.yaml):
+- zones 파라미터에 든 구역 판정만 받는다 (나머지는 다른 로봇 몫)
+- Nav2 액션·서비스 이름이 상대 이름이라 /amr_1/task_manager_node 는 /amr_1/navigate_to_pose 를 쓴다
+  (네임스페이스 없이 실행하면 예전과 같은 /navigate_to_pose)
+
 - mock:=true  → Nav2 없이 이동 시간을 흉내 내며 상태만 발행
 - mock:=false → Nav2 NavigateToPose 액션으로 실제 주행
 
@@ -68,6 +73,8 @@ class TaskManagerNode(Node):
         self.declare_parameter('batch_size', 1)
         self.declare_parameter('batch_max', 0)                # 0 = batch_size 와 같음
         self.declare_parameter('batch_timeout_sec', 60.0)
+        # 이 로봇이 맡는 구역 (여러 대일 때 fleet.yaml 에서 나눔, 기본은 전부)
+        self.declare_parameter('zones', list(DEFAULT_ZONE_BY_GRADE.values()))
         # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y], pickup_<ID>_xy/yaw: 그 등급 통 앞 (선택)
         for zone in DEFAULT_ZONE_BY_GRADE.values():
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
@@ -76,6 +83,7 @@ class TaskManagerNode(Node):
 
         self.mock = self.get_parameter('mock').value
         self.robot_id = self.get_parameter('robot_id').value
+        self.zones = set(self.get_parameter('zones').value)
         self.queue = deque()
         self.arrived: dict[int, float] = {}   # apple_id → 작업이 들어온 시각 (s)
         self.state = AmrStatus.STATE_IDLE
@@ -88,8 +96,9 @@ class TaskManagerNode(Node):
             from nav2_msgs.action import NavigateToPose
 
             self.nav_goal_type = NavigateToPose.Goal
-            self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
-            self.nav_state_client = self.create_client(GetState, '/bt_navigator/get_state')
+            # 상대 이름: 네임스페이스(/amr_1) 안에서 실행하면 그 로봇의 Nav2 로 간다
+            self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+            self.nav_state_client = self.create_client(GetState, 'bt_navigator/get_state')
             self.nav_state_probe = None
 
         self.sub = self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
@@ -98,7 +107,8 @@ class TaskManagerNode(Node):
         self.status_timer = self.create_timer(1.0, self._publish_status)
 
         mode = 'MOCK' if self.mock else 'NAV2'
-        self.get_logger().info(f'[{mode}] {self.robot_id} 작업 관리 시작')
+        self.get_logger().info(
+            f'[{mode}] {self.robot_id} 작업 관리 시작 (담당 구역 {sorted(self.zones)})')
 
     # ------------------------------------------------------------------
     @property
@@ -111,6 +121,8 @@ class TaskManagerNode(Node):
 
     def _on_grade(self, msg: AppleGrade):
         zone = msg.zone_id or DEFAULT_ZONE_BY_GRADE.get(msg.grade, 'ZONE_R')
+        if zone not in self.zones:           # 다른 로봇 담당
+            return
         self.queue.append((msg.apple_id, zone))
         self.arrived[msg.apple_id] = self._now_sec()
         self.get_logger().info(f'작업 추가: apple#{msg.apple_id} → {zone} (대기 {len(self.queue)})')
