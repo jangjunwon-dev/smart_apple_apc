@@ -26,8 +26,10 @@ import signal
 
 from apc_interfaces.msg import AmrStatus, AppleGrade
 import rclpy
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import DeleteEntity, SetEntityPose, SpawnEntity
@@ -69,6 +71,9 @@ class AppleCarrierNode(Node):
         self.declare_parameter('base_frame', 'base_footprint')
         self.declare_parameter('batch_max', 0)                # 0 = zones.yaml 의 batch_max (없으면 1)
         self.declare_parameter('robot_id', '')                # '' = 모든 AmrStatus (로봇 1대)
+        # 로봇 여러 대: 이 로봇이 맡는 구역·대기 위치 (apc_all 이 apc_amr fleet.yaml 값으로 넘김)
+        self.declare_parameter('zones', Parameter.Type.STRING_ARRAY)     # 없으면 zones.yaml 전부
+        self.declare_parameter('pickup_xy', Parameter.Type.DOUBLE_ARRAY)  # 없으면 zones.yaml
         self.declare_parameter('start_xy', [float(amr_robot.DEFAULT_X),
                                             float(amr_robot.DEFAULT_Y)])   # odom 대체용 시작 위치
 
@@ -77,6 +82,12 @@ class AppleCarrierNode(Node):
         self.zones, self.pickup, zones_batch = self._load_zones(
             str(self.get_parameter('zones_file').value))
         self.batch_max = int(self.get_parameter('batch_max').value) or zones_batch
+        mine = self._optional('zones')
+        if mine:
+            self.zones = {z: xy for z, xy in self.zones.items() if z in set(mine)}
+        pickup = self._optional('pickup_xy')
+        if pickup and len(pickup) == 2:
+            self.pickup = (float(pickup[0]), float(pickup[1]))
         self.robot_id = str(self.get_parameter('robot_id').value)
         self.start_xy = tuple(float(v) for v in self.get_parameter('start_xy').value)
 
@@ -139,6 +150,12 @@ class AppleCarrierNode(Node):
             old = next(iter(self.radius))
             self.radius.pop(old)
             self.grade.pop(old, None)
+
+    def _optional(self, name: str):
+        try:
+            return self.get_parameter(name).value
+        except ParameterUninitializedException:
+            return None
 
     def _on_status(self, msg: AmrStatus) -> None:
         if self.robot_id and msg.robot_id != self.robot_id:   # 다른 로봇 상태

@@ -83,6 +83,10 @@ class TaskManagerNode(Node):
         # 통 앞 줄 한 대씩 (여러 대일 때 apc_all 이 켬). 통에서 이만큼(m) 멀어지면 사용권 반환
         self.declare_parameter('bin_row_lock', False)
         self.declare_parameter('bin_row_release_m', 2.0)
+        # Nav2 주행이 실패하면 이 횟수만큼 nav_retry_sec 뒤 같은 목표를 다시 보냄 (그래도 실패면 ERROR)
+        # 로봇 2대에서 Nav2 가 바빠 'timed out waiting'(107) 으로 한 번 실패하는 일이 있었음
+        self.declare_parameter('nav_retries', 2)
+        self.declare_parameter('nav_retry_sec', 2.0)
         # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y], pickup_<ID>_xy/yaw: 그 등급 통 앞 (선택)
         for zone in DEFAULT_ZONE_BY_GRADE.values():
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
@@ -100,6 +104,8 @@ class TaskManagerNode(Node):
         self.location = None         # HOME / 구역 id(그 통 앞) / None(이동 중·모름)
         self.travel = None
         self.deadline = self.get_clock().now()
+        self.nav_retry_count = 0
+        self.nav_retry_at = None       # 다시 보낼 시각 (재시도 대기 중일 때)
         if not self.mock:
             from nav2_msgs.action import NavigateToPose
 
@@ -173,8 +179,8 @@ class TaskManagerNode(Node):
             return True
         now = self._now_sec()
         if self.row.try_acquire(now):
-            if self.row_waiting_logged:
-                self.get_logger().info('통 앞 줄 사용권 얻음 → 출발')
+            waited = ' (기다린 뒤)' if self.row_waiting_logged else ''
+            self.get_logger().info(f'통 앞 줄 사용권 얻음{waited} → {zone} 통으로 출발')
             self.row_waiting_logged = False
             xy = self.get_parameter(f'pickup_{zone}_xy').value
             self.row_from = (xy[0], xy[1])
@@ -219,6 +225,9 @@ class TaskManagerNode(Node):
             self._start_travel(Travel.TO_PICKUP)
 
     def _step(self) -> None:
+        if self.nav_retry_at is not None and self.get_clock().now() >= self.nav_retry_at:
+            self.nav_retry_at = None
+            self._send_nav_goal()
         if self.row is not None:
             self.row_pub.publish(String(data=self.row.message))
             if self.state == AmrStatus.STATE_IDLE:
@@ -287,6 +296,8 @@ class TaskManagerNode(Node):
     def _start_travel(self, travel: Travel) -> None:
         self.travel = travel
         self.location = None
+        self.nav_retry_count = 0
+        self.nav_retry_at = None
         if self.mock:
             self._set_deadline('mock_travel_sec')
         self._set_state(AmrStatus.STATE_MOVING)
@@ -349,14 +360,15 @@ class TaskManagerNode(Node):
                     yaw = zone_yaw
         xy = self.get_parameter_or(coordinate_parameter).value
         if xy is None or len(xy) != 2 or not all(isfinite(value) for value in xy):
-            self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다')
+            self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다',
+                            retry=False)
             return
         goal = self.nav_goal_type()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.pose.pose.position.x, goal.pose.pose.position.y = xy
         if not isfinite(yaw):
-            self._nav_error('zones.yaml에 유효한 pickup_yaw 값이 없습니다')
+            self._nav_error('zones.yaml에 유효한 pickup_yaw 값이 없습니다', retry=False)
             return
         goal.pose.pose.orientation.z = sin(yaw / 2)
         goal.pose.pose.orientation.w = cos(yaw / 2)
@@ -397,11 +409,22 @@ class TaskManagerNode(Node):
         self.get_logger().info(f'Nav2 주행 성공: {self.travel.value}')
         self._finish_travel()
 
-    def _nav_error(self, reason: str) -> None:
+    def _nav_error(self, reason: str, retry: bool = True) -> None:
         task = f' (apple#{self.current[0]} → {self.current[1]})' if self.current else ''
-        self.get_logger().error(f'{self.travel.value}{task}: {reason}')
+        what = self.travel.value if self.travel else '주행'
+        limit = int(self.get_parameter('nav_retries').value)
+        if retry and self.travel is not None and self.nav_retry_count < limit:
+            self.nav_retry_count += 1
+            sec = float(self.get_parameter('nav_retry_sec').value)
+            self.get_logger().warning(
+                f'{what}{task}: {reason} → {sec:.0f}초 뒤 다시 시도 ({self.nav_retry_count}/{limit})')
+            self.nav_retry_at = self.get_clock().now() + Duration(seconds=sec)
+            return
+        self.get_logger().error(f'{what}{task}: {reason}')
         # 운반 중인 작업과 대기 큐를 보존하고 다음 출발을 막는다.
         self._set_state(AmrStatus.STATE_ERROR)
+        # 멈춘 로봇이 통 앞 줄 사용권을 쥐고 있으면 다른 로봇까지 영구히 멈춤 (12-08 검증 1회차)
+        self._release_row('오류로 정지')
 
     # ------------------------------------------------------------------
     def _set_state(self, state: int):

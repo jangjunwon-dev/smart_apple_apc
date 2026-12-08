@@ -119,3 +119,38 @@ def test_task_manager_releases_at_zone(manager):
     assert manager.row.state == 'hold'
     manager._finish_travel()                          # 적재 구역 도착 → 반환
     assert manager.row.state == 'free'
+
+
+def test_task_manager_retries_then_releases_row_on_error(manager):
+    """Nav2 실패: nav_retries(2) 번까지는 다시 시도, 그래도 실패면 ERROR + 사용권 반환 (교착 방지)."""
+    from apc_interfaces.msg import AmrStatus, AppleGrade
+
+    from apc_amr.task_manager_node import Travel
+
+    manager.location = 'home'
+    manager._on_grade(AppleGrade(apple_id=9, grade=AppleGrade.GRADE_NORMAL))
+    manager._step()
+    manager.row.want_since -= 10
+    manager._step()
+    assert manager.row.state == 'hold'
+    manager.travel = Travel.TO_ZONE
+    manager.state = AmrStatus.STATE_MOVING
+
+    manager._nav_error('timed out waiting')
+    assert manager.state == AmrStatus.STATE_MOVING and manager.nav_retry_at is not None
+    manager._nav_error('timed out waiting')
+    assert manager.nav_retry_count == 2 and manager.row.state == 'hold'
+    manager._nav_error('timed out waiting')
+    assert manager.state == AmrStatus.STATE_ERROR
+    assert manager.row.state == 'free'                # 다른 로봇이 영원히 기다리지 않게
+    assert manager.row.message == 'amr_2;free'
+
+
+def test_task_manager_bad_config_does_not_retry(manager):
+    from apc_interfaces.msg import AmrStatus
+
+    from apc_amr.task_manager_node import Travel
+
+    manager.travel = Travel.TO_PICKUP
+    manager._nav_error('좌표 없음', retry=False)
+    assert manager.state == AmrStatus.STATE_ERROR and manager.nav_retry_at is None

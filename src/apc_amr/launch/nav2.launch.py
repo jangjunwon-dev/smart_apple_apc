@@ -52,6 +52,9 @@ def generate_launch_description():
             f'{amcl_prefix}.initial_pose.yaw': LaunchConfiguration('initial_yaw'),
             # 로봇 여러 대가 같은 파일에 쓰면 'Failed to rename pose file' 경고 → 로봇별 파일
             f'{amcl_prefix}.saved_pose_filepath': LaunchConfiguration('amcl_saved_pose'),
+            # BT 가 Nav2 서버 응답을 기다리는 시간 (기본 20 ms, 실제 시간). 로봇 2대에서 CPU 가 바빠
+            # 'Behavior Tree action client timed out waiting'(107) 로 실패 → 100 ms
+            'bt_navigator.ros__parameters.default_server_timeout': '100',
             **amcl_tuned,
             # 픽업 지점 근처의 짧은 이동도 진행으로 판정한다.
             'controller_server.ros__parameters.progress_checker.required_movement_radius':

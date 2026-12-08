@@ -86,6 +86,7 @@ def _nav2(context):
                                        '(시작 위치: apc_simulation/amr_fleet.py FLEET_POSES)'))
     nav2_launch = os.path.join(get_package_share_directory('apc_amr'), 'launch', 'nav2.launch.py')
     carry = _is_true(context, 'carry_apples')
+    fleet_yaml = _fleet_yaml() if len(robots) > 1 else {}
     for r in robots:
         actions.append(IncludeLaunchDescription(
             PythonLaunchDescriptionSource(nav2_launch),
@@ -105,10 +106,27 @@ def _nav2(context):
                 parameters=[{'use_sim_time': True,
                              'apple_model': LaunchConfiguration('apple_model').perform(context),
                              'robot_id': r.name if len(robots) > 1 else '',
-                             'start_xy': [r.x, r.y]}],
+                             'start_xy': [r.x, r.y],
+                             **_carrier_fleet_params(fleet_yaml.get(r.name, {}))}],
                 remappings=TF_REMAPS,
                 output='screen'))
     return actions
+
+
+def _fleet_yaml() -> dict:
+    path = os.path.join(get_package_share_directory('apc_amr'), 'config', 'fleet.yaml')
+    with open(path, encoding='utf-8') as f:
+        return yaml.safe_load(f)
+
+
+def _carrier_fleet_params(cfg: dict) -> dict:
+    """apple_carrier 에 넘길 로봇별 담당 구역·대기 위치 (fleet.yaml)."""
+    out = {}
+    if cfg.get('zones'):
+        out['zones'] = list(cfg['zones'])
+    if cfg.get('pickup_xy'):
+        out['pickup_xy'] = [float(v) for v in cfg['pickup_xy']]
+    return out
 
 
 def _task_managers(context):
@@ -123,8 +141,7 @@ def _task_managers(context):
                      output='screen')]
     with open(zones, encoding='utf-8') as f:
         base = zones_params(yaml.safe_load(f))
-    with open(os.path.join(amr_share, 'config', 'fleet.yaml'), encoding='utf-8') as f:
-        fleet_yaml = yaml.safe_load(f)
+    fleet_yaml = _fleet_yaml()
     names = [r.name for r in robots]
     actions = [LogInfo(msg=f'⚠️ fleet.yaml: {p}') for p in check_fleet(fleet_yaml, names)]
     for r in robots:
