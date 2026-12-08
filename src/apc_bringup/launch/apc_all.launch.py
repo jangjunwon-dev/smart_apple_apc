@@ -93,7 +93,10 @@ def _nav2(context):
             launch_arguments={'map': map_yaml, 'start_task_manager': 'false',
                               'namespace': r.namespace,
                               'initial_x': str(r.x), 'initial_y': str(r.y),
-                              'initial_yaw': str(r.yaw)}.items()))
+                              'initial_yaw': str(r.yaw),
+                              'amcl_saved_pose': (f'/tmp/amcl_saved_pose_{r.name}'
+                                                  if r.namespace else '/tmp/amcl_saved_pose'),
+                              }.items()))
         if carry:
             # 적재 때 로봇 위에 사과, 하역 때 구역 바닥에 사과 더미 (충돌 없는 시각 연출)
             actions.append(Node(
@@ -126,7 +129,8 @@ def _task_managers(context):
     actions = [LogInfo(msg=f'⚠️ fleet.yaml: {p}') for p in check_fleet(fleet_yaml, names)]
     for r in robots:
         params = robot_params(base, fleet_yaml, r.name)
-        params.update({'mock': amr_mock, 'use_sim_time': True})
+        # 통 앞 줄이 좁아 한 대씩 (apc_amr/bin_row.py, /apc/amr/bin_row)
+        params.update({'mock': amr_mock, 'use_sim_time': True, 'bin_row_lock': True})
         actions.append(Node(package='apc_amr', executable='task_manager_node',
                             name='task_manager_node', namespace=r.namespace or None,
                             parameters=[params], output='screen'))

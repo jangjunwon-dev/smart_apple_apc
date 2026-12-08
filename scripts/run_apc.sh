@@ -222,19 +222,22 @@ wait_until() {                               # wait_until <검사 함수> <최�
 cleanup() {
   trap - EXIT INT TERM
   if group_alive; then
-    echo "⏹  시뮬 종료 중... (보통 5~10초, 최대 약 20초)"
+    # 로봇이 늘면 노드(Nav2 등)도 늘어 정리에 더 걸림 → 대기 시간을 로봇 수만큼 늘림
+    local extra=$(( (AMR_COUNT > 1 ? AMR_COUNT - 1 : 0) ))
+    local launch_wait=$(( 12 + 8 * extra )) step_wait=$(( 3 + 2 * extra ))
+    echo "⏹  시뮬 종료 중... (보통 5~10초, 최대 약 $(( launch_wait + 2 + 2 * step_wait ))초)"
     # 1) Ctrl+C 와 같은 SIGINT 를 launch 에 → launch 가 노드에 SIGINT → 3 s → SIGTERM → 3 s → SIGKILL
     kill -INT "$LAUNCH_PID" 2>/dev/null || true
-    wait_until launch_alive 12 || true      # launch 가 끝나면 바로 다음 단계로
+    wait_until launch_alive "$launch_wait" || true   # launch 가 끝나면 바로 다음 단계로
     wait_until group_alive 2 || true
     # 2) 남은 프로세스(launch 가 멈췄거나 정리 못 한 것)에 세션 전체 SIGINT → SIGTERM
     if group_alive; then
       echo "   남은 프로세스 정리 중: $(survivors)"
       kill -INT -- "-$LAUNCH_PID" 2>/dev/null || true
-      wait_until group_alive 3 || true
+      wait_until group_alive "$step_wait" || true
       if group_alive; then
         kill -TERM -- "-$LAUNCH_PID" 2>/dev/null || true
-        wait_until group_alive 3 || true
+        wait_until group_alive "$step_wait" || true
       fi
     fi
     # 3) 그래도 남으면 강제 종료

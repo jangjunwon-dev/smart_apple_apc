@@ -50,6 +50,8 @@ def generate_launch_description():
             f'{amcl_prefix}.initial_pose.x': LaunchConfiguration('initial_x'),
             f'{amcl_prefix}.initial_pose.y': LaunchConfiguration('initial_y'),
             f'{amcl_prefix}.initial_pose.yaw': LaunchConfiguration('initial_yaw'),
+            # 로봇 여러 대가 같은 파일에 쓰면 'Failed to rename pose file' 경고 → 로봇별 파일
+            f'{amcl_prefix}.saved_pose_filepath': LaunchConfiguration('amcl_saved_pose'),
             **amcl_tuned,
             # 픽업 지점 근처의 짧은 이동도 진행으로 판정한다.
             'controller_server.ros__parameters.progress_checker.required_movement_radius':
@@ -66,6 +68,8 @@ def generate_launch_description():
                               description='Nav2 지도 yaml (월드와 같은 이름의 maps/*.yaml)'),
         DeclareLaunchArgument('namespace', default_value='',
                               description='로봇 네임스페이스 (여러 대일 때 amr_1, amr_2 ...)'),
+        DeclareLaunchArgument('amcl_saved_pose', default_value='/tmp/amcl_saved_pose',
+                              description='AMCL 위치 저장 파일 (로봇마다 다르게)'),
         DeclareLaunchArgument('initial_x', default_value=amr_robot.DEFAULT_X,
                               description='AMCL 시작 x [m] (= 로봇 스폰 위치)'),
         DeclareLaunchArgument('initial_y', default_value=amr_robot.DEFAULT_Y,
