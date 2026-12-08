@@ -84,8 +84,9 @@ class TaskManagerNode(Node):
         self.declare_parameter('bin_row_lock', False)
         self.declare_parameter('bin_row_release_m', 2.0)
         # Nav2 주행이 실패하면 이 횟수만큼 nav_retry_sec 뒤 같은 목표를 다시 보냄 (그래도 실패면 ERROR)
-        # 로봇 2대에서 Nav2 가 바빠 'timed out waiting'(107) 으로 한 번 실패하는 일이 있었음
-        self.declare_parameter('nav_retries', 2)
+        # 기본 0 = 예전처럼 첫 실패에 ERROR. 로봇 2대(apc_all)는 2 — Nav2 가 바빠
+        # 'timed out waiting'(107) 으로 한 번 실패하는 일이 있었음
+        self.declare_parameter('nav_retries', 0)
         self.declare_parameter('nav_retry_sec', 2.0)
         # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y], pickup_<ID>_xy/yaw: 그 등급 통 앞 (선택)
         for zone in DEFAULT_ZONE_BY_GRADE.values():

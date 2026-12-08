@@ -147,7 +147,9 @@ def _task_managers(context):
     for r in robots:
         params = robot_params(base, fleet_yaml, r.name)
         # 통 앞 줄이 좁아 한 대씩 (apc_amr/bin_row.py, /apc/amr/bin_row)
-        params.update({'mock': amr_mock, 'use_sim_time': True, 'bin_row_lock': True})
+        # Nav2 가 일시적으로 실패해도 2번까지 다시 시도 (멈춘 로봇이 다른 로봇을 막지 않게)
+        params.update({'mock': amr_mock, 'use_sim_time': True, 'bin_row_lock': True,
+                       'nav_retries': 2})
         actions.append(Node(package='apc_amr', executable='task_manager_node',
                             name='task_manager_node', namespace=r.namespace or None,
                             parameters=[params], output='screen'))

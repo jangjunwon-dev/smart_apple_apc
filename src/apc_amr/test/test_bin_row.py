@@ -74,7 +74,7 @@ def manager():
                      '-p', 'pickup_xy:=[1.0, -0.6]',
                      '-p', 'pickup_ZONE_C_xy:=[-0.70, -2.05]',
                      '-p', 'zone_ZONE_C_xy:=[4.0, -2.0]',
-                     '-p', 'batch_size:=1'])
+                     '-p', 'batch_size:=1', '-p', 'nav_retries:=2'])
     node = TaskManagerNode()
     try:
         yield node
