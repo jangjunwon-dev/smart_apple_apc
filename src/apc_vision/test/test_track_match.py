@@ -42,3 +42,20 @@ def test_prune_removes_only_old():
     tracks = {1: _t(0, 0, 0.0), 2: _t(0, 0, 0.9)}
     assert prune_tracks(tracks, 1.0) == [1]
     assert list(tracks) == [2]
+
+
+def test_graded_tracks_remembered_longer():
+    # 12-08 재현: 확정된 사과가 0.6 s 안 보였다 다시 잡힘 → 같은 ID (새 판정 아님)
+    from apc_vision.track_match import GRADED_MAX_AGE
+    graded = {57: _t(300, 240, 10.0)}
+    assert match_track(320, 240, 10.6, ({}, graded)) is None              # 기본 0.55 s 면 놓침
+    assert match_track(320, 240, 10.6, ({}, (graded, GRADED_MAX_AGE))) == 57
+    assert match_track(320, 240, 10.0 + GRADED_MAX_AGE + 0.1,
+                       ({}, (graded, GRADED_MAX_AGE))) is None
+
+
+def test_ungraded_buffer_still_preferred_when_closer():
+    from apc_vision.track_match import GRADED_MAX_AGE
+    buffers = {60: _t(105, 240, 10.5)}            # 뒤따르는 미확정 사과
+    graded = {57: _t(300, 240, 10.0)}
+    assert match_track(110, 240, 10.6, (buffers, (graded, GRADED_MAX_AGE))) == 60

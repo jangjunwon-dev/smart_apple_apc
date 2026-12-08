@@ -9,6 +9,9 @@ import math
 
 # 이 시간(초, sim time) 넘게 안 보인 트랙은 매칭 대상에서 제외
 TRACK_MAX_AGE = 0.55
+# 판정이 끝난 사과는 더 오래 기억 — 게이트 앞에서 잠깐(0.6 s) 안 보였다 다시 잡히면
+# 새 ID 로 또 판정되던 경우 (12-08 창고 월드 검증: ID 57 → 0.6 s 뒤 ID 59, 둘 다 1프레임 투표)
+GRADED_MAX_AGE = 1.5
 
 
 def max_jump_px(dt: float) -> float:
@@ -21,13 +24,15 @@ def match_track(cx, cy, now, tracks, max_age=TRACK_MAX_AGE):
 
     tracks: {track_id: {'last_pos': (x, y), 'last_seen': t, ...}} 를 하나 이상 담은 iterable.
     여러 사전(미확정 버퍼, 확정된 사과)을 한꺼번에 비교해 가장 가까운 쪽을 고른다.
+    사전 대신 (사전, 그 사전의 max_age) 를 넣으면 그 사전만 다른 기억 시간을 쓴다.
     """
     best_id = None
     best_dist = float('inf')
-    for group in tracks:
+    for entry in tracks:
+        group, age_limit = entry if isinstance(entry, tuple) else (entry, max_age)
         for track_id, info in group.items():
             dt = max(0.0, now - info['last_seen'])
-            if dt > max_age:
+            if dt > age_limit:
                 continue
             px, py = info['last_pos']
             dist = math.hypot(cx - px, cy - py)

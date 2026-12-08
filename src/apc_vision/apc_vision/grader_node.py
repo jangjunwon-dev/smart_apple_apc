@@ -18,7 +18,7 @@ from apc_interfaces.msg import AppleGrade
 from apc_vision.grading import (
     SIZE_GOOD_MM, SIZE_NORMAL_MM, SIZE_SPECIAL_MM, combine_grade,
 )
-from apc_vision.track_match import match_track, prune_tracks
+from apc_vision.track_match import GRADED_MAX_AGE, match_track, prune_tracks
 
 
 GRADE_LABELS = {
@@ -227,7 +227,8 @@ class GraderNode(Node):
 
         # 저속 RTF에서도 시뮬 시간(sim_time) 및 경과 시간(dt)에 비례해 동일 사과 트랙 병합.
         # 판정이 끝난 사과(graded_tracks)도 함께 비교해야 다음 프레임에 새 ID 로 다시 판정되지 않음
-        best_id = match_track(cx, cy, now, (self.track_buffers, self.graded_tracks))
+        best_id = match_track(cx, cy, now,
+                              (self.track_buffers, (self.graded_tracks, GRADED_MAX_AGE)))
         if best_id is not None:
             return best_id
 
@@ -380,7 +381,7 @@ class GraderNode(Node):
                     self._finalize_track(track_id, infer_ms, now)
 
         # 화면에서 사라진 확정 사과는 더 따라가지 않음
-        prune_tracks(self.graded_tracks, now)
+        prune_tracks(self.graded_tracks, now, GRADED_MAX_AGE)
 
         # 시야에서 완전히 사라진 미확정 버퍼 정리 및 확정 발행
         stale_ids = [
