@@ -93,6 +93,9 @@ class TaskManagerNode(Node):
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
             self.declare_parameter(f'pickup_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
             self.declare_parameter(f'pickup_{zone}_yaw', float('nan'))
+            # 하역 때 설 위치 (구역 판 옆). 없으면 예전처럼 구역 중심(zone_<구역>_xy)으로 들어감
+            self.declare_parameter(f'unload_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
+            self.declare_parameter(f'unload_{zone}_yaw', float('nan'))
 
         self.mock = self.get_parameter('mock').value
         self.robot_id = self.get_parameter('robot_id').value
@@ -346,11 +349,25 @@ class TaskManagerNode(Node):
             self.nav_state_probe = None
         return False
 
+    def _has_xy(self, name: str) -> bool:
+        try:
+            xy = self.get_parameter(name).value
+        except ParameterUninitializedException:
+            return False
+        return xy is not None and len(xy) == 2 and all(isfinite(v) for v in xy)
+
     def _send_nav_goal(self) -> None:
         yaw = 0.0
         coordinate_parameter = 'pickup_xy'
         if self.travel is Travel.TO_ZONE:
-            coordinate_parameter = f'zone_{self.current[1]}_xy'
+            zone = self.current[1]
+            coordinate_parameter = f'zone_{zone}_xy'
+            if self._has_xy(f'unload_{zone}_xy'):
+                # 구역 판(keepout) 옆에 서서 내림 — 로봇이 구역 판을 밟지 않게
+                coordinate_parameter = f'unload_{zone}_xy'
+                unload_yaw = self.get_parameter(f'unload_{zone}_yaw').value
+                if isfinite(unload_yaw):
+                    yaw = unload_yaw
         else:
             yaw = self.get_parameter('pickup_yaw').value
             if self.travel is Travel.TO_PICKUP and self._pickup_key(self.current[1]) != HOME:

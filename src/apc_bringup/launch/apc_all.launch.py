@@ -74,9 +74,13 @@ def _nav2(context):
     if not map_yaml:
         maps_dir = os.path.join(get_package_share_directory('apc_simulation'), 'maps')
         map_yaml = map_for_world(LaunchConfiguration('world').perform(context), maps_dir)
+    # 같은 이름의 keepout 마스크(maps/<월드>_keepout.yaml)가 있으면 적재 구역 판을 밟지 않게
+    keepout = map_yaml[:-len('.yaml')] + '_keepout.yaml' if map_yaml.endswith('.yaml') else ''
+    keepout = keepout if keepout and os.path.isfile(keepout) else ''
     robots = _robots(context)
     amr_xyyaw = [LaunchConfiguration(n).perform(context) for n in ('amr_x', 'amr_y', 'amr_yaw')]
-    actions = [LogInfo(msg=f'🧭 Nav2 자동 운반: 지도 {map_yaml}, 로봇 {len(robots)}대')]
+    actions = [LogInfo(msg=f'🧭 Nav2 자동 운반: 지도 {map_yaml}, 로봇 {len(robots)}대, '
+                           f'keepout {os.path.basename(keepout) if keepout else "없음"}')]
     if amr_xyyaw != [amr_robot.DEFAULT_X, amr_robot.DEFAULT_Y, amr_robot.DEFAULT_YAW]:
         if len(robots) == 1:
             # 1대: AMCL 도 바뀐 시작 위치에서 출발
@@ -92,6 +96,7 @@ def _nav2(context):
             PythonLaunchDescriptionSource(nav2_launch),
             # task_manager_node 는 _task_managers 에서 실행 (mock 전환·로봇별 값을 한곳에서)
             launch_arguments={'map': map_yaml, 'start_task_manager': 'false',
+                              'keepout_mask': keepout,
                               'namespace': r.namespace,
                               'initial_x': str(r.x), 'initial_y': str(r.y),
                               'initial_yaw': str(r.yaw),

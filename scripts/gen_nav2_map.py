@@ -10,6 +10,8 @@
   물체만 점유로 칠함 → 바닥 구역 표시판(높이 1 cm)·천장·카메라는 빠짐.
 - 지도 범위는 월드 물체 + 여백 2 m (월드 가장자리 한 칸은 점유로 막음).
 - 월드 파일을 바꾸면 다시 실행해서 maps/ 를 함께 커밋할 것 (test_nav2_map 이 검사).
+- <월드>_keepout.pgm/.yaml 도 같이 만든다: 적재 구역 판(zone_*) + 로봇 반경 여유 = Nav2 keepout
+  필터 마스크 (AMR 이 구역 판을 밟고 지나가지 않게, apc_simulation/keepout.py).
 """
 import argparse
 import os
@@ -19,7 +21,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SIM = os.path.join(ROOT, 'src', 'apc_simulation')
 sys.path.insert(0, SIM)
 
-from apc_simulation.world_map import build_grid, WorldReader, write_map  # noqa: E402
+from apc_simulation.keepout import fill_keepout, KEEPOUT_MARGIN, zone_pads  # noqa: E402
+from apc_simulation.world_map import build_grid, Grid, WorldReader, write_map  # noqa: E402
 
 WORLDS = ['apc_world.sdf', 'apc_world_v2_preview.sdf']
 
@@ -39,6 +42,15 @@ def generate(world: str, args) -> None:
     print(f'✅ {os.path.relpath(yml, ROOT)}  {grid.width}x{grid.height} 칸 '
           f'({grid.width * args.res:.1f} x {grid.height * args.res:.1f} m), '
           f'원점 ({grid.xmin:.2f}, {grid.ymin:.2f}), 점유 {occ:.1f}%')
+    # keepout 마스크: 지도와 같은 크기·원점, 적재 구역 판 + 여유만 점유
+    with open(path, encoding='utf-8') as f:
+        pads = zone_pads(f.read())
+    mask = Grid(grid.xmin, grid.ymin, grid.res, grid.width, grid.height)
+    n = fill_keepout(mask, pads)
+    kcomment = (f'gen_nav2_map.py {os.path.basename(path)} keepout: '
+                f'{", ".join(p.name for p in pads)} + {KEEPOUT_MARGIN} m — 손으로 고치지 말고 다시 생성')
+    _, kyml = write_map(mask, os.path.join(args.out_dir, stem + '_keepout'), kcomment)
+    print(f'✅ {os.path.relpath(kyml, ROOT)}  keepout {len(pads)}개 구역, {n} 칸')
     for s in sorted(set(reader.shapes.skipped)):
         print(f'   ⚠ 건너뜀(지원 안 하는 메시 — 같은 모델의 충돌 박스로 대신함): {s}')
     if args.png:

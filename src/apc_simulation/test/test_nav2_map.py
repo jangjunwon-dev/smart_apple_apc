@@ -125,3 +125,95 @@ def test_grid_image_top_row_is_ymax():
     g = Grid(0.0, 0.0, 1.0, 2, 2)
     g.occ[1, 0] = True                     # y 가 큰 쪽(위) 왼쪽 칸
     assert g.image()[0, 0] == 0 and g.image()[1, 0] == 254
+
+
+# ---- keepout 마스크 (적재 구역 판을 밟지 않게) ------------------------------
+@pytest.fixture(scope='module')
+def keepout_masks(world_grid):
+    from apc_simulation.keepout import fill_keepout, zone_pads
+    name, g = world_grid
+    with open(os.path.join(PKG, 'worlds', name), encoding='utf-8') as f:
+        pads = zone_pads(f.read())
+    mask = Grid(g.xmin, g.ymin, g.res, g.width, g.height)
+    fill_keepout(mask, pads)
+    return name, g, mask, pads
+
+
+from apc_simulation.keepout import KEEPOUT_MARGIN, ROBOT_RADIUS  # noqa: E402
+
+
+def _zones_yaml():
+    import yaml
+    path = os.path.join(os.path.dirname(PKG), 'apc_amr', 'config', 'zones.yaml')
+    with open(path, encoding='utf-8') as f:
+        return yaml.safe_load(f)['task_manager_node']['ros__parameters']
+
+
+def test_keepout_covers_every_zone_pad(keepout_masks):
+    name, _, mask, pads = keepout_masks
+    assert sorted(p.name for p in pads) == ['zone_A', 'zone_B', 'zone_C', 'zone_R']
+    for p in pads:
+        for dx, dy in ((0, 0), (0.45, 0.45), (-0.45, 0.45), (0.55, 0), (0, -0.55)):
+            assert mask.is_occupied(p.x + dx, p.y + dy), \
+                f'{name}: {p.name} ({dx}, {dy}) 이 keepout 밖'
+
+
+def test_unload_stops_outside_keepout_and_free(keepout_masks):
+    """하역 위치는 판 옆: keepout 밖 + 지도에서 비어 있음 + 로봇 몸(0.22 m)이 판에 안 닿음."""
+    name, g, mask, pads = keepout_masks
+    params = _zones_yaml()
+    for zone in ('A', 'B', 'C', 'R'):
+        x, y = params[f'unload_ZONE_{zone}_xy']
+        assert not mask.is_occupied(x, y), f'{name}: unload_ZONE_{zone} 가 keepout 안'
+        assert not g.is_occupied(x, y), f'{name}: unload_ZONE_{zone} 가 지도에서 막힘'
+        pad = next(p for p in pads if p.name == f'zone_{zone}')
+        assert not pad.contains(x, y, margin=0.22), f'{name}: zone_{zone} 하역 때 로봇이 판을 밟음'
+        # Nav2 는 로봇 몸 전체가 keepout 에 안 닿아야 감 → 하역 위치 중심이 keepout 에서 반경 이상
+        assert not pad.contains(x, y, margin=KEEPOUT_MARGIN + ROBOT_RADIUS), \
+            f'{name}: unload_ZONE_{zone} 에 로봇 몸이 keepout 에 닿아 도착 못 함'
+        assert pad.contains(x, y, margin=0.45), f'{name}: zone_{zone} 하역 위치가 판에서 너무 멂'
+
+
+def test_robot_stops_are_outside_keepout(keepout_masks):
+    import yaml
+
+    from apc_simulation.amr_fleet import FLEET_POSES
+    name, _, mask, _ = keepout_masks
+    params = _zones_yaml()
+    points = [tuple(params['pickup_xy'])]
+    points += [tuple(v) for k, v in params.items()
+               if k.startswith('pickup_ZONE') and k.endswith('_xy')]
+    points += [(x, y) for _, x, y, _ in FLEET_POSES]
+    with open(os.path.join(os.path.dirname(PKG), 'apc_amr', 'config', 'fleet.yaml'),
+              encoding='utf-8') as f:
+        for cfg in yaml.safe_load(f).values():
+            points += [tuple(v) for k, v in cfg.items() if k.endswith('_xy')]
+    for x, y in points:
+        assert not mask.is_occupied(x, y), f'{name}: ({x}, {y}) 가 keepout 안'
+
+
+def test_bin_row_corridor_stays_open(keepout_masks):
+    """통 앞 줄(y -2.05, 통 앞 x -1.6 ~ 출구 0.5)을 로봇이 몸 전체로 지나갈 수 있어야 함.
+
+    12-09 검증: R 판 keepout(여유 0.25)이 y -2.27 까지 올라와 통로가 닫혀 두 로봇 교착.
+    """
+    name, _, _, pads = keepout_masks
+    spare = 0.08                                   # 정차·주행 오차 여유
+    for i in range(0, 43):
+        x = -1.6 + 0.05 * i
+        for p in pads:
+            assert not p.contains(x, -2.05, margin=KEEPOUT_MARGIN + ROBOT_RADIUS + spare), \
+                f'{name}: 통 앞 줄 ({x:.2f}, -2.05) 이 {p.name} keepout 에 막힘'
+
+
+def test_committed_keepout_masks_are_up_to_date(keepout_masks):
+    """→ python3 scripts/gen_nav2_map.py 후 maps/*_keepout.* 커밋"""
+    name, g, mask, _ = keepout_masks
+    stem = os.path.splitext(name)[0] + '_keepout'
+    with tempfile.TemporaryDirectory() as d:
+        write_map(mask, os.path.join(d, stem))
+        new = open(os.path.join(d, stem + '.pgm'), 'rb').read().split(b'\n', 3)[3]
+    old = open(os.path.join(MAPS, stem + '.pgm'), 'rb').read().split(b'\n', 3)[3]
+    assert new == old, f'maps/{stem}.pgm 이 월드와 다름 — python3 scripts/gen_nav2_map.py'
+    text = open(os.path.join(MAPS, stem + '.yaml'), encoding='utf-8').read()
+    assert f'origin: [{g.xmin:.3f}, {g.ymin:.3f}, 0.0]' in text     # 지도와 같은 원점
