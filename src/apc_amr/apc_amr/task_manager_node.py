@@ -9,6 +9,13 @@
 - AmrStatus.current_apple_id 는 묶음의 마지막 사과, queue_length 는 아직 안 실은 작업 수
 - batch_size=1(기본) 이고 구역별 픽업 좌표가 없으면 예전과 같이 1개씩 FIFO
 
+여러 대 (apc_all amr_count:=2, config/fleet.yaml):
+- zones 파라미터에 든 구역 판정만 받는다 (나머지는 다른 로봇 몫)
+- bin_row_lock:=true 면 통 앞 줄을 한 대씩 쓴다 (bin_row.py, /apc/amr/bin_row). 사용권을 못 얻으면
+  대기 위치(또는 하역한 구역)에서 기다리고, 통에서 bin_row_release_m 만큼 멀어지면 돌려준다
+- Nav2 액션·서비스 이름이 상대 이름이라 /amr_1/task_manager_node 는 /amr_1/navigate_to_pose 를 쓴다
+  (네임스페이스 없이 실행하면 예전과 같은 /navigate_to_pose)
+
 - mock:=true  → Nav2 없이 이동 시간을 흉내 내며 상태만 발행
 - mock:=false → Nav2 NavigateToPose 액션으로 실제 주행
 
@@ -32,8 +39,11 @@ from rclpy.parameter import Parameter
 from rclpy.task import Future
 
 from apc_interfaces.msg import AmrStatus, AppleGrade
+from geometry_msgs.msg import PoseWithCovarianceStamped
+from std_msgs.msg import String
 
 from apc_amr.batching import pick_batch
+from apc_amr.bin_row import BinRowLock, HOLD, WANT
 
 DEFAULT_ZONE_BY_GRADE = {
     AppleGrade.GRADE_SPECIAL: 'ZONE_A',
@@ -68,6 +78,16 @@ class TaskManagerNode(Node):
         self.declare_parameter('batch_size', 1)
         self.declare_parameter('batch_max', 0)                # 0 = batch_size 와 같음
         self.declare_parameter('batch_timeout_sec', 60.0)
+        # 이 로봇이 맡는 구역 (여러 대일 때 fleet.yaml 에서 나눔, 기본은 전부)
+        self.declare_parameter('zones', list(DEFAULT_ZONE_BY_GRADE.values()))
+        # 통 앞 줄 한 대씩 (여러 대일 때 apc_all 이 켬). 통에서 이만큼(m) 멀어지면 사용권 반환
+        self.declare_parameter('bin_row_lock', False)
+        self.declare_parameter('bin_row_release_m', 2.0)
+        # Nav2 주행이 실패하면 이 횟수만큼 nav_retry_sec 뒤 같은 목표를 다시 보냄 (그래도 실패면 ERROR)
+        # 기본 0 = 예전처럼 첫 실패에 ERROR. 로봇 2대(apc_all)는 2 — Nav2 가 바빠
+        # 'timed out waiting'(107) 으로 한 번 실패하는 일이 있었음
+        self.declare_parameter('nav_retries', 0)
+        self.declare_parameter('nav_retry_sec', 2.0)
         # zones.yaml 에서 덮어씀: zone_<ID>_xy: [x, y], pickup_<ID>_xy/yaw: 그 등급 통 앞 (선택)
         for zone in DEFAULT_ZONE_BY_GRADE.values():
             self.declare_parameter(f'zone_{zone}_xy', Parameter.Type.DOUBLE_ARRAY)
@@ -76,6 +96,7 @@ class TaskManagerNode(Node):
 
         self.mock = self.get_parameter('mock').value
         self.robot_id = self.get_parameter('robot_id').value
+        self.zones = set(self.get_parameter('zones').value)
         self.queue = deque()
         self.arrived: dict[int, float] = {}   # apple_id → 작업이 들어온 시각 (s)
         self.state = AmrStatus.STATE_IDLE
@@ -84,21 +105,36 @@ class TaskManagerNode(Node):
         self.location = None         # HOME / 구역 id(그 통 앞) / None(이동 중·모름)
         self.travel = None
         self.deadline = self.get_clock().now()
+        self.nav_retry_count = 0
+        self.nav_retry_at = None       # 다시 보낼 시각 (재시도 대기 중일 때)
         if not self.mock:
             from nav2_msgs.action import NavigateToPose
 
             self.nav_goal_type = NavigateToPose.Goal
-            self.nav_client = ActionClient(self, NavigateToPose, '/navigate_to_pose')
-            self.nav_state_client = self.create_client(GetState, '/bt_navigator/get_state')
+            # 상대 이름: 네임스페이스(/amr_1) 안에서 실행하면 그 로봇의 Nav2 로 간다
+            self.nav_client = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+            self.nav_state_client = self.create_client(GetState, 'bt_navigator/get_state')
             self.nav_state_probe = None
 
         self.sub = self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
+        self.row = None                # BinRowLock (bin_row_lock:=true 일 때)
+        self.row_from = None           # 사용권을 쥐고 떠난 통 앞 좌표 (반환 거리 계산용)
+        self.row_waiting_logged = False
+        if self.get_parameter('bin_row_lock').value:
+            self.row = BinRowLock(self.robot_id)
+            self.row_pub = self.create_publisher(String, '/apc/amr/bin_row', 10)
+            self.create_subscription(String, '/apc/amr/bin_row', self._on_bin_row, 10)
+            if not self.mock:
+                # 상대 이름: /amr_1/amcl_pose
+                self.create_subscription(PoseWithCovarianceStamped, 'amcl_pose',
+                                         self._on_pose, 10)
         self.pub = self.create_publisher(AmrStatus, '/apc/amr_status', 10)
         self.timer = self.create_timer(0.5, self._step)
         self.status_timer = self.create_timer(1.0, self._publish_status)
 
         mode = 'MOCK' if self.mock else 'NAV2'
-        self.get_logger().info(f'[{mode}] {self.robot_id} 작업 관리 시작')
+        self.get_logger().info(
+            f'[{mode}] {self.robot_id} 작업 관리 시작 (담당 구역 {sorted(self.zones)})')
 
     # ------------------------------------------------------------------
     @property
@@ -111,9 +147,50 @@ class TaskManagerNode(Node):
 
     def _on_grade(self, msg: AppleGrade):
         zone = msg.zone_id or DEFAULT_ZONE_BY_GRADE.get(msg.grade, 'ZONE_R')
+        if zone not in self.zones:           # 다른 로봇 담당
+            return
         self.queue.append((msg.apple_id, zone))
         self.arrived[msg.apple_id] = self._now_sec()
         self.get_logger().info(f'작업 추가: apple#{msg.apple_id} → {zone} (대기 {len(self.queue)})')
+
+    # ---- 통 앞 줄 한 대씩 -------------------------------------------------
+    def _on_bin_row(self, msg: String) -> None:
+        self.row.on_peer(msg.data, self._now_sec())
+
+    def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
+        if self.row is None or self.row.state != HOLD or self.row_from is None:
+            return
+        if self.travel is not Travel.TO_ZONE:
+            return
+        p = msg.pose.pose.position
+        dx, dy = p.x - self.row_from[0], p.y - self.row_from[1]
+        if (dx * dx + dy * dy) ** 0.5 >= self.get_parameter('bin_row_release_m').value:
+            self._release_row('통에서 멀어짐')
+
+    def _release_row(self, why: str) -> None:
+        if self.row is not None and self.row.state == HOLD:
+            self.get_logger().info(f'통 앞 줄 사용권 반환 ({why})')
+        if self.row is not None:
+            self.row.release()
+        self.row_from = None
+
+    def _row_ok(self, zone: str) -> bool:
+        """그 구역 통으로 가도 되는지 (사용권이 필요 없거나 얻었으면 True)."""
+        if self.row is None or self._pickup_key(zone) == HOME:
+            return True
+        now = self._now_sec()
+        if self.row.try_acquire(now):
+            waited = ' (기다린 뒤)' if self.row_waiting_logged else ''
+            self.get_logger().info(f'통 앞 줄 사용권 얻음{waited} → {zone} 통으로 출발')
+            self.row_waiting_logged = False
+            xy = self.get_parameter(f'pickup_{zone}_xy').value
+            self.row_from = (xy[0], xy[1])
+            return True
+        holder = self.row.holder(now)
+        if holder and not self.row_waiting_logged:
+            self.get_logger().info(f'통 앞 줄을 {holder} 가 쓰는 중 → 기다림')
+            self.row_waiting_logged = True
+        return False
 
     def _pickup_key(self, zone: str) -> str:
         """그 구역 사과를 싣는 곳: 구역별 픽업 좌표가 있으면 구역 id, 없으면 HOME."""
@@ -149,6 +226,14 @@ class TaskManagerNode(Node):
             self._start_travel(Travel.TO_PICKUP)
 
     def _step(self) -> None:
+        if self.nav_retry_at is not None and self.get_clock().now() >= self.nav_retry_at:
+            self.nav_retry_at = None
+            self._send_nav_goal()
+        if self.row is not None:
+            self.row_pub.publish(String(data=self.row.message))
+            if self.state == AmrStatus.STATE_IDLE:
+                self._step_idle_with_row()
+                return
         if self.state == AmrStatus.STATE_IDLE and self.queue:
             batch = self._next_batch()
             if batch is None:
@@ -172,6 +257,11 @@ class TaskManagerNode(Node):
                 self.get_logger().info(f'하역 완료: apple#{apple_id}{extra} @ {zone_id}')
                 self.current = None
                 self.load = []
+                if self.row is not None:
+                    # 여러 대: 다음 묶음·사용권은 IDLE 에서 (사용권이 없으면 이 구역에서 기다림)
+                    self.location = None
+                    self._set_state(AmrStatus.STATE_IDLE)
+                    return
                 # 바로 실을 묶음이 다른 통에 있으면 대기 위치를 거치지 않고 곧장 그 통으로
                 batch = self._next_batch()
                 if batch is not None and self._pickup_key(batch[0]) != HOME:
@@ -179,6 +269,21 @@ class TaskManagerNode(Node):
                     self._start_travel(Travel.TO_PICKUP)
                 else:
                     self._start_travel(Travel.RETURN_TO_PICKUP)
+
+    def _step_idle_with_row(self) -> None:
+        """여러 대: 실을 묶음이 있으면 통 앞 줄 사용권을 얻고 출발, 없으면 대기 위치로."""
+        batch = self._next_batch() if self.queue else None
+        if batch is None:
+            if self.row.state == WANT:            # 기다리던 묶음이 없어짐 → 양보
+                self.row.release()
+            if self.location != HOME and (self.mock or self._nav_is_ready()):
+                self._start_travel(Travel.RETURN_TO_PICKUP)   # 하역한 구역에서 대기 위치로
+            return
+        if not self.mock and not self._nav_is_ready():
+            return
+        if self.location != self._pickup_key(batch[0]) and not self._row_ok(batch[0]):
+            return                                  # 사용권 대기 (지금 있는 곳에서)
+        self._start_batch(*batch)
 
     def _start_loading(self) -> None:
         self._set_deadline('loading_sec', max(1, len(self.load)))
@@ -192,6 +297,8 @@ class TaskManagerNode(Node):
     def _start_travel(self, travel: Travel) -> None:
         self.travel = travel
         self.location = None
+        self.nav_retry_count = 0
+        self.nav_retry_at = None
         if self.mock:
             self._set_deadline('mock_travel_sec')
         self._set_state(AmrStatus.STATE_MOVING)
@@ -202,6 +309,7 @@ class TaskManagerNode(Node):
         travel = self.travel
         self.travel = None
         if travel is Travel.TO_ZONE:
+            self._release_row('적재 구역 도착')
             self._set_deadline('unloading_sec', max(1, len(self.load)))
             self._set_state(AmrStatus.STATE_UNLOADING)
         elif travel is Travel.TO_PICKUP:
@@ -253,14 +361,15 @@ class TaskManagerNode(Node):
                     yaw = zone_yaw
         xy = self.get_parameter_or(coordinate_parameter).value
         if xy is None or len(xy) != 2 or not all(isfinite(value) for value in xy):
-            self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다')
+            self._nav_error(f'zones.yaml에 유효한 {coordinate_parameter} 좌표가 없습니다',
+                            retry=False)
             return
         goal = self.nav_goal_type()
         goal.pose.header.frame_id = 'map'
         goal.pose.header.stamp = self.get_clock().now().to_msg()
         goal.pose.pose.position.x, goal.pose.pose.position.y = xy
         if not isfinite(yaw):
-            self._nav_error('zones.yaml에 유효한 pickup_yaw 값이 없습니다')
+            self._nav_error('zones.yaml에 유효한 pickup_yaw 값이 없습니다', retry=False)
             return
         goal.pose.pose.orientation.z = sin(yaw / 2)
         goal.pose.pose.orientation.w = cos(yaw / 2)
@@ -301,11 +410,22 @@ class TaskManagerNode(Node):
         self.get_logger().info(f'Nav2 주행 성공: {self.travel.value}')
         self._finish_travel()
 
-    def _nav_error(self, reason: str) -> None:
+    def _nav_error(self, reason: str, retry: bool = True) -> None:
         task = f' (apple#{self.current[0]} → {self.current[1]})' if self.current else ''
-        self.get_logger().error(f'{self.travel.value}{task}: {reason}')
+        what = self.travel.value if self.travel else '주행'
+        limit = int(self.get_parameter('nav_retries').value)
+        if retry and self.travel is not None and self.nav_retry_count < limit:
+            self.nav_retry_count += 1
+            sec = float(self.get_parameter('nav_retry_sec').value)
+            self.get_logger().warning(
+                f'{what}{task}: {reason} → {sec:.0f}초 뒤 다시 시도 ({self.nav_retry_count}/{limit})')
+            self.nav_retry_at = self.get_clock().now() + Duration(seconds=sec)
+            return
+        self.get_logger().error(f'{what}{task}: {reason}')
         # 운반 중인 작업과 대기 큐를 보존하고 다음 출발을 막는다.
         self._set_state(AmrStatus.STATE_ERROR)
+        # 멈춘 로봇이 통 앞 줄 사용권을 쥐고 있으면 다른 로봇까지 영구히 멈춤 (12-08 검증 1회차)
+        self._release_row('오류로 정지')
 
     # ------------------------------------------------------------------
     def _set_state(self, state: int):

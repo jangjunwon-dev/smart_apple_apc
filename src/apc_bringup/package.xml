@@ -13,6 +13,7 @@
   <exec_depend>apc_vision</exec_depend>
   <exec_depend>apc_amr</exec_depend>
   <exec_depend>apc_simulation</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -50,25 +50,30 @@ class DeliveryTracker:
 
     '내리는 중'(3) 이던 사과가 다음 상태에서 사라지면 그 묶음의 하역이 끝난 것으로 본다.
     일괄 운반이면 update(..., count=실은 개수) 로 개수를 넘긴다 (AmrStatus 에는 개수 필드가 없음).
+    robot=robot_id 를 넘기면 로봇마다 따로 보고(누적은 전체 합계), 2대 이상 보이면 줄에 로봇 이름.
     """
 
     def __init__(self) -> None:
-        self.unloading: tuple[int, str, int] | None = None
+        self.unloading: dict[str, tuple[int, str, int]] = {}
+        self.robots: set[str] = set()
         self.delivered = 0
 
     def update(self, state: int, current_apple_id: int, target_zone: str,
-               count: int = 1) -> str | None:
+               count: int = 1, robot: str = '') -> str | None:
         """하역이 끝났으면 '[운반 완료] ...' 한 줄, 아니면 None."""
         done = None
-        if self.unloading and (state != 3 or current_apple_id != self.unloading[0]):
-            apple_id, zone, n = self.unloading
+        self.robots.add(robot)
+        prev = self.unloading.get(robot)
+        if prev and (state != 3 or current_apple_id != prev[0]):
+            apple_id, zone, n = prev
             self.delivered += n
             zone = zone.removeprefix('ZONE_') or '?'
             what = f'사과 #{apple_id}' if n == 1 else f'사과 {n}개 (#{apple_id} 외)'
-            done = f'[운반 완료] {what} → 구역 {zone}  (누적 {self.delivered}개)'
-            self.unloading = None
-        if state == 3 and current_apple_id and not self.unloading:
-            self.unloading = (current_apple_id, target_zone, max(1, count))
+            who = f' ({robot})' if robot and len(self.robots) > 1 else ''
+            done = f'[운반 완료] {what} → 구역 {zone}{who}  (누적 {self.delivered}개)'
+            del self.unloading[robot]
+        if state == 3 and current_apple_id and robot not in self.unloading:
+            self.unloading[robot] = (current_apple_id, target_zone, max(1, count))
         return done
 
 
@@ -96,6 +101,15 @@ def format_sorted(data: str) -> str | None:
     except ValueError:
         return None
     return f'[분류] 사과 #{apple_id} → {grade_name(grade)} 레인'
+
+
+def taken_grade(data: str) -> int | None:
+    """/apc/sim/bin_taken '1;0.041,0.045' → 등급 1 (형식이 틀리면 None)."""
+    head, _, _ = data.partition(';')
+    try:
+        return int(head)
+    except ValueError:
+        return None
 
 
 def taken_count(data: str) -> int:

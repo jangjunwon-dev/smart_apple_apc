@@ -5,6 +5,10 @@
 배경 월드는 `map:=<apc_simulation>/maps/apc_world_v2_preview.yaml` 로 지도를 바꾼다
 (`apc_bringup/apc_all.launch.py amr_mock:=false` 는 월드에 맞는 지도를 자동으로 넘김).
 
+로봇 여러 대: apc_all 이 로봇마다 `namespace:=amr_1 initial_x:=1.5 initial_y:=0.6` 처럼 한 번씩
+include 한다 (Nav2 노드·지도·AMCL 이 /amr_1/ 아래, TF 는 /amr_1/tf). 그때는 start_task_manager:=false
+— 네임스페이스 task_manager 는 apc_all 이 fleet.yaml 값으로 띄운다.
+
 AMCL 값은 apc_simulation/maps/README.md 의 실측 조정값 (최대 오차: 기본 월드 25.7→3.8~10 cm,
 배경 월드 39.3→14.6 cm). nav2_bringup 기본값은 스캔을 덜 믿고 오도메트리 잡음을 크게 잡는다.
 """
@@ -43,9 +47,14 @@ def generate_launch_description():
         source_file=os.path.join(nav2_share, 'params', 'nav2_params.yaml'),
         param_rewrites={
             f'{amcl_prefix}.set_initial_pose': 'true',
-            f'{amcl_prefix}.initial_pose.x': amr_robot.DEFAULT_X,
-            f'{amcl_prefix}.initial_pose.y': amr_robot.DEFAULT_Y,
-            f'{amcl_prefix}.initial_pose.yaw': amr_robot.DEFAULT_YAW,
+            f'{amcl_prefix}.initial_pose.x': LaunchConfiguration('initial_x'),
+            f'{amcl_prefix}.initial_pose.y': LaunchConfiguration('initial_y'),
+            f'{amcl_prefix}.initial_pose.yaw': LaunchConfiguration('initial_yaw'),
+            # 로봇 여러 대가 같은 파일에 쓰면 'Failed to rename pose file' 경고 → 로봇별 파일
+            f'{amcl_prefix}.saved_pose_filepath': LaunchConfiguration('amcl_saved_pose'),
+            # BT 가 Nav2 서버 응답을 기다리는 시간 (기본 20 ms, 실제 시간). 로봇 2대에서 CPU 가 바빠
+            # 'Behavior Tree action client timed out waiting'(107) 로 실패 → 100 ms
+            'bt_navigator.ros__parameters.default_server_timeout': '100',
             **amcl_tuned,
             # 픽업 지점 근처의 짧은 이동도 진행으로 판정한다.
             'controller_server.ros__parameters.progress_checker.required_movement_radius':
@@ -60,10 +69,21 @@ def generate_launch_description():
         DeclareLaunchArgument('map',
                               default_value=os.path.join(sim_share, 'maps', 'apc_world.yaml'),
                               description='Nav2 지도 yaml (월드와 같은 이름의 maps/*.yaml)'),
+        DeclareLaunchArgument('namespace', default_value='',
+                              description='로봇 네임스페이스 (여러 대일 때 amr_1, amr_2 ...)'),
+        DeclareLaunchArgument('amcl_saved_pose', default_value='/tmp/amcl_saved_pose',
+                              description='AMCL 위치 저장 파일 (로봇마다 다르게)'),
+        DeclareLaunchArgument('initial_x', default_value=amr_robot.DEFAULT_X,
+                              description='AMCL 시작 x [m] (= 로봇 스폰 위치)'),
+        DeclareLaunchArgument('initial_y', default_value=amr_robot.DEFAULT_Y,
+                              description='AMCL 시작 y [m]'),
+        DeclareLaunchArgument('initial_yaw', default_value=amr_robot.DEFAULT_YAW,
+                              description='AMCL 시작 방향 [rad]'),
         IncludeLaunchDescription(
             PythonLaunchDescriptionSource(
                 os.path.join(nav2_share, 'launch', 'bringup_launch.py')),
             launch_arguments={
+                'namespace': LaunchConfiguration('namespace'),
                 'map': LaunchConfiguration('map'),
                 'params_file': nav2_params,
                 'use_sim_time': 'true',

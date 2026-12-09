@@ -84,3 +84,27 @@ def test_delivery_tracker_batch_counts_apples():
 def test_taken_count():
     assert taken_count('1;0.041,0.045,0.039') == 3
     assert taken_count('2;') == 0
+
+
+def test_delivery_tracker_two_robots():
+    # 두 로봇이 동시에 하역해도 각자 끝을 찾고, 누적은 합계, 줄에 로봇 이름
+    d = DeliveryTracker()
+    assert d.update(3, 10, 'ZONE_A', 3, robot='amr_1') is None
+    assert d.update(3, 20, 'ZONE_C', 2, robot='amr_2') is None
+    assert d.update(3, 10, 'ZONE_A', 3, robot='amr_1') is None      # amr_1 아직 내리는 중
+    assert d.update(2, 0, '', robot='amr_2') == \
+        '[운반 완료] 사과 2개 (#20 외) → 구역 C (amr_2)  (누적 2개)'
+    assert d.update(2, 0, '', robot='amr_1') == \
+        '[운반 완료] 사과 3개 (#10 외) → 구역 A (amr_1)  (누적 5개)'
+
+
+def test_delivery_tracker_one_robot_no_name():
+    d = DeliveryTracker()
+    d.update(3, 5, 'ZONE_C', robot='amr_1')
+    assert d.update(2, 0, '', robot='amr_1') == '[운반 완료] 사과 #5 → 구역 C  (누적 1개)'
+
+
+def test_taken_grade():
+    from apc_simulation.monitor_format import taken_grade
+    assert taken_grade('2;0.041') == 2
+    assert taken_grade('x;') is None

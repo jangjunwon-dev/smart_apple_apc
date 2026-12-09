@@ -1,0 +1,18 @@
+# AMR 여러 대(apc_all amr_count:=2)일 때 로봇별로 zones.yaml 의 task_manager_node 값을 덮어쓴다.
+# 키 = 로봇 이름 (= gz 모델 이름 = AmrStatus.robot_id, apc_simulation/amr_fleet.py FLEET_POSES 와 같게)
+# 로봇 1대(기본)면 이 파일은 쓰지 않고 zones.yaml 그대로.
+#
+# zones: 이 로봇이 맡는 구역. 다른 구역 판정은 무시 (다른 로봇이 가져감)
+# pickup_xy: 대기 위치 — 시작 위치(1.5, ±0.6) 앞, 로봇끼리 겹치지 않게
+# pickup_<구역>_xy: 통 앞 정차 위치. 이웃한 상(-1.15)·보통(-0.90) 통이 25 cm 밖에 안 떨어져
+#   (로봇 폭 약 28 cm) 두 로봇이 각자 맡은 통 두 개의 바깥쪽에 서게 한다 → 정차 중심 간격 0.65 m
+amr_1:
+  zones: [ZONE_A, ZONE_B]           # 특·상
+  pickup_xy: [1.0, 0.6]
+  pickup_ZONE_A_xy: [-1.35, -2.05]
+  pickup_ZONE_B_xy: [-1.35, -2.05]
+amr_2:
+  zones: [ZONE_C, ZONE_R]           # 보통·비상품
+  pickup_xy: [1.0, -0.6]
+  pickup_ZONE_C_xy: [-0.70, -2.05]
+  pickup_ZONE_R_xy: [-0.70, -2.05]

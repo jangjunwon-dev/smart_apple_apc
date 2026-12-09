@@ -54,6 +54,10 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_nav_maps test/test_nav_maps.py
     APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
   )
+  # AMR 여러 대 (로봇별 SDF 토픽·브리지·네임스페이스)
+  ament_add_pytest_test(test_amr_fleet test/test_amr_fleet.py
+    APPEND_ENV PYTHONPATH=${CMAKE_CURRENT_SOURCE_DIR}
+  )
   # 월드 구역 좌표 ↔ apc_amr/config/zones.yaml 일치 검사
   ament_add_pytest_test(test_zones_consistency test/test_zones_consistency.py)
 endif()

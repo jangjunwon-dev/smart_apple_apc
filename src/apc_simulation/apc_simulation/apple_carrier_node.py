@@ -13,6 +13,8 @@
                    (구역당 12자리, 넘치면 오래된 것 교체)
 - 로봇 위치: TF map → base_footprint (Nav2 AMCL 추정, 지도 좌표 = 월드 좌표)
   map 이 없으면 odom → base_footprint + 시작 위치(amr_robot.py)
+- 로봇 여러 대 (apc_all amr_count:=2): 로봇마다 하나씩 /amr_<n>/ 네임스페이스로 실행,
+  robot_id 가 같은 AmrStatus 만 처리, TF 는 /amr_<n>/tf (launch 에서 remap)
 - 모든 모델은 충돌 없음 → 주행·라이다·지도에 영향 없음. 실제 사과(apple_*)는 기존대로 컨베이어 끝에서 수거
 """
 from __future__ import annotations
@@ -24,8 +26,10 @@ import signal
 
 from apc_interfaces.msg import AmrStatus, AppleGrade
 import rclpy
+from rclpy.exceptions import ParameterUninitializedException
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
+from rclpy.parameter import Parameter
 from rclpy.time import Time
 from ros_gz_interfaces.msg import Entity
 from ros_gz_interfaces.srv import DeleteEntity, SetEntityPose, SpawnEntity
@@ -66,12 +70,26 @@ class AppleCarrierNode(Node):
         self.declare_parameter('odom_frame', 'odom')
         self.declare_parameter('base_frame', 'base_footprint')
         self.declare_parameter('batch_max', 0)                # 0 = zones.yaml 의 batch_max (없으면 1)
+        self.declare_parameter('robot_id', '')                # '' = 모든 AmrStatus (로봇 1대)
+        # 로봇 여러 대: 이 로봇이 맡는 구역·대기 위치 (apc_all 이 apc_amr fleet.yaml 값으로 넘김)
+        self.declare_parameter('zones', Parameter.Type.STRING_ARRAY)     # 없으면 zones.yaml 전부
+        self.declare_parameter('pickup_xy', Parameter.Type.DOUBLE_ARRAY)  # 없으면 zones.yaml
+        self.declare_parameter('start_xy', [float(amr_robot.DEFAULT_X),
+                                            float(amr_robot.DEFAULT_Y)])   # odom 대체용 시작 위치
 
         world = self.get_parameter('world_name').value
         self.apple_model = str(self.get_parameter('apple_model').value)
         self.zones, self.pickup, zones_batch = self._load_zones(
             str(self.get_parameter('zones_file').value))
         self.batch_max = int(self.get_parameter('batch_max').value) or zones_batch
+        mine = self._optional('zones')
+        if mine:
+            self.zones = {z: xy for z, xy in self.zones.items() if z in set(mine)}
+        pickup = self._optional('pickup_xy')
+        if pickup and len(pickup) == 2:
+            self.pickup = (float(pickup[0]), float(pickup[1]))
+        self.robot_id = str(self.get_parameter('robot_id').value)
+        self.start_xy = tuple(float(v) for v in self.get_parameter('start_xy').value)
 
         self.spawn_cli = self.create_client(SpawnEntity, f'/world/{world}/create')
         self.remove_cli = self.create_client(DeleteEntity, f'/world/{world}/remove')
@@ -98,7 +116,9 @@ class AppleCarrierNode(Node):
         self.create_subscription(AppleGrade, '/apc/apple_grade', self._on_grade, 10)
         self.create_subscription(AmrStatus, '/apc/amr_status', self._on_status, 10)
         self.create_timer(1.0 / float(self.get_parameter('rate').value), self._follow)
-        self.get_logger().info(f'사과 운반 연출 시작 (구역 {sorted(self.zones)}, 픽업 {self.pickup})')
+        who = f'{self.robot_id} ' if self.robot_id else ''
+        self.get_logger().info(
+            f'{who}사과 운반 연출 시작 (구역 {sorted(self.zones)}, 픽업 {self.pickup})')
 
     # ---------- 설정 ----------
     def _load_zones(self, path: str):
@@ -131,7 +151,15 @@ class AppleCarrierNode(Node):
             self.radius.pop(old)
             self.grade.pop(old, None)
 
+    def _optional(self, name: str):
+        try:
+            return self.get_parameter(name).value
+        except ParameterUninitializedException:
+            return None
+
     def _on_status(self, msg: AmrStatus) -> None:
+        if self.robot_id and msg.robot_id != self.robot_id:   # 다른 로봇 상태
+            return
         state, apple = msg.state, msg.current_apple_id
         self.status_zone = msg.target_zone
         changed = (state, apple) != self.last_state
@@ -238,8 +266,7 @@ class AppleCarrierNode(Node):
     def _robot_pose(self) -> tuple[float, float, float] | None:
         base = self.get_parameter('base_frame').value
         for frame, offset in ((self.get_parameter('map_frame').value, (0.0, 0.0)),
-                              (self.get_parameter('odom_frame').value,
-                               (float(amr_robot.DEFAULT_X), float(amr_robot.DEFAULT_Y)))):
+                              (self.get_parameter('odom_frame').value, self.start_xy)):
             try:
                 t = self.tf_buffer.lookup_transform(frame, base, Time())
             except TransformException:
