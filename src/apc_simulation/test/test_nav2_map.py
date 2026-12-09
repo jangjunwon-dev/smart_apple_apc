@@ -139,6 +139,9 @@ def keepout_masks(world_grid):
     return name, g, mask, pads
 
 
+from apc_simulation.keepout import KEEPOUT_MARGIN, ROBOT_RADIUS  # noqa: E402
+
+
 def _zones_yaml():
     import yaml
     path = os.path.join(os.path.dirname(PKG), 'apc_amr', 'config', 'zones.yaml')
@@ -150,7 +153,7 @@ def test_keepout_covers_every_zone_pad(keepout_masks):
     name, _, mask, pads = keepout_masks
     assert sorted(p.name for p in pads) == ['zone_A', 'zone_B', 'zone_C', 'zone_R']
     for p in pads:
-        for dx, dy in ((0, 0), (0.45, 0.45), (-0.45, 0.45), (0.6, 0), (0, -0.6)):
+        for dx, dy in ((0, 0), (0.45, 0.45), (-0.45, 0.45), (0.55, 0), (0, -0.55)):
             assert mask.is_occupied(p.x + dx, p.y + dy), \
                 f'{name}: {p.name} ({dx}, {dy}) 이 keepout 밖'
 
@@ -165,6 +168,9 @@ def test_unload_stops_outside_keepout_and_free(keepout_masks):
         assert not g.is_occupied(x, y), f'{name}: unload_ZONE_{zone} 가 지도에서 막힘'
         pad = next(p for p in pads if p.name == f'zone_{zone}')
         assert not pad.contains(x, y, margin=0.22), f'{name}: zone_{zone} 하역 때 로봇이 판을 밟음'
+        # Nav2 는 로봇 몸 전체가 keepout 에 안 닿아야 감 → 하역 위치 중심이 keepout 에서 반경 이상
+        assert not pad.contains(x, y, margin=KEEPOUT_MARGIN + ROBOT_RADIUS), \
+            f'{name}: unload_ZONE_{zone} 에 로봇 몸이 keepout 에 닿아 도착 못 함'
         assert pad.contains(x, y, margin=0.45), f'{name}: zone_{zone} 하역 위치가 판에서 너무 멂'
 
 
@@ -184,6 +190,20 @@ def test_robot_stops_are_outside_keepout(keepout_masks):
             points += [tuple(v) for k, v in cfg.items() if k.endswith('_xy')]
     for x, y in points:
         assert not mask.is_occupied(x, y), f'{name}: ({x}, {y}) 가 keepout 안'
+
+
+def test_bin_row_corridor_stays_open(keepout_masks):
+    """통 앞 줄(y -2.05, 통 앞 x -1.6 ~ 출구 0.5)을 로봇이 몸 전체로 지나갈 수 있어야 함.
+
+    12-09 검증: R 판 keepout(여유 0.25)이 y -2.27 까지 올라와 통로가 닫혀 두 로봇 교착.
+    """
+    name, _, _, pads = keepout_masks
+    spare = 0.08                                   # 정차·주행 오차 여유
+    for i in range(0, 43):
+        x = -1.6 + 0.05 * i
+        for p in pads:
+            assert not p.contains(x, -2.05, margin=KEEPOUT_MARGIN + ROBOT_RADIUS + spare), \
+                f'{name}: 통 앞 줄 ({x:.2f}, -2.05) 이 {p.name} keepout 에 막힘'
 
 
 def test_committed_keepout_masks_are_up_to_date(keepout_masks):

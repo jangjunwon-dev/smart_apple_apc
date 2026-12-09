@@ -14,7 +14,7 @@ def test_zones_yaml_has_unload_stop_beside_each_pad():
         cx, cy = p[f'zone_ZONE_{zone}_xy']
         ux, uy = p[f'unload_ZONE_{zone}_xy']
         d = ((ux - cx) ** 2 + (uy - cy) ** 2) ** 0.5
-        # 판 반쪽(0.5) + keepout 여유(0.25) 바깥, 너무 멀지 않게
+        # 판 반쪽(0.5) + keepout 여유(0.10) + 로봇 반경(0.22) 바깥, 너무 멀지 않게
         assert 0.75 < d < 1.0, (zone, d)
 
 

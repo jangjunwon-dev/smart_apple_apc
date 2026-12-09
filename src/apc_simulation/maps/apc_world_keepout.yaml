@@ -1,4 +1,4 @@
-# gen_nav2_map.py apc_world.sdf keepout: zone_A, zone_B, zone_C, zone_R + 0.25 m — 손으로 고치지 말고 다시 생성
+# gen_nav2_map.py apc_world.sdf keepout: zone_A, zone_B, zone_C, zone_R + 0.1 m — 손으로 고치지 말고 다시 생성
 image: apc_world_keepout.pgm
 mode: trinary
 resolution: 0.05

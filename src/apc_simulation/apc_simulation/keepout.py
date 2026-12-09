@@ -13,8 +13,11 @@ from dataclasses import dataclass
 import math
 import xml.etree.ElementTree as ET
 
-# 판 둘레에 더하는 여유 (m). Nav2 keepout 은 로봇 '중심'이 못 들어가게 막으므로 로봇 반경(0.22)보다 크게
-KEEPOUT_MARGIN = 0.25
+# 판 둘레에 더하는 여유 (m). Nav2 컨트롤러가 로봇 몸(반경 0.22 m) 전체가 keepout 칸에 닿는지 검사하므로
+# 로봇 반경을 또 더할 필요는 없다 — 0.25 로 잡았더니 실제로는 판 + 0.47 m 가 막혀 빨강(R) 판 북쪽의
+# 통 앞 줄(y -2.05) 통로가 닫혀 두 로봇이 교착 (12-09 검증). 경로 계획 여유로 0.10 m 만.
+KEEPOUT_MARGIN = 0.10
+ROBOT_RADIUS = 0.22   # nav2_params robot_radius
 ZONE_PREFIX = 'zone_'
 
 
