@@ -1,6 +1,5 @@
 import csv
 import json
-import math
 import os
 import random
 import time
@@ -19,6 +18,7 @@ from apc_interfaces.msg import AppleGrade
 from apc_vision.grading import (
     SIZE_GOOD_MM, SIZE_NORMAL_MM, SIZE_SPECIAL_MM, combine_grade,
 )
+from apc_vision.track_match import GRADED_MAX_AGE, match_track, prune_tracks
 
 
 GRADE_LABELS = {
@@ -112,7 +112,7 @@ class GraderNode(Node):
 
         self.graded_ids = set()
         self.track_buffers = {}
-        self.recent_events = []
+        self.graded_tracks = {}  # 확정된 사과 ID → {'last_pos', 'last_seen'} (재판정 방지)
         self.total_graded_count = 0
         self.mock_seq = 0
         self.fallback_apple_id = 0
@@ -225,19 +225,10 @@ class GraderNode(Node):
             if raw_id in self.track_buffers or raw_id in self.graded_ids:
                 return raw_id
 
-        # 저속 RTF에서도 시뮬 시간(sim_time) 및 경과 시간(dt)에 비례해 동일 사과 트랙 병합
-        best_id = None
-        best_dist = float('inf')
-        for existing_id, buf in self.track_buffers.items():
-            px, py = buf['last_pos']
-            dt = max(0.0, now - buf['last_seen'])
-            if dt > 0.55:
-                continue
-            max_jump_px = min(260.0, max(95.0, 320.0 * dt + 55.0))
-            dist = math.hypot(cx - px, cy - py)
-            if dist < max_jump_px and dist < best_dist:
-                best_dist = dist
-                best_id = existing_id
+        # 저속 RTF에서도 시뮬 시간(sim_time) 및 경과 시간(dt)에 비례해 동일 사과 트랙 병합.
+        # 판정이 끝난 사과(graded_tracks)도 함께 비교해야 다음 프레임에 새 ID 로 다시 판정되지 않음
+        best_id = match_track(cx, cy, now,
+                              (self.track_buffers, (self.graded_tracks, GRADED_MAX_AGE)))
         if best_id is not None:
             return best_id
 
@@ -245,6 +236,11 @@ class GraderNode(Node):
             return raw_id
         self.fallback_apple_id += 1
         return self.fallback_apple_id
+
+    def _mark_graded(self, track_id, pos, now):
+        """확정(또는 중복 제외)된 사과를 기록하고, 화면을 벗어날 때까지 위치를 계속 따라간다."""
+        self.graded_ids.add(track_id)
+        self.graded_tracks[track_id] = {'last_pos': pos, 'last_seen': now}
 
     def _finalize_track(self, track_id, infer_ms, now):
         buf = self.track_buffers.pop(track_id, None)
@@ -254,13 +250,8 @@ class GraderNode(Node):
         cx, cy = buf['last_pos']
         if track_id in self.graded_ids:
             return
-        if any(math.hypot(cx - px, cy - py) < 45.0 for (_, px, py) in self.recent_events):
-            self.graded_ids.add(track_id)
-            self.get_logger().info(
-                f'[판정제외] ID={track_id} ({len(buf["samples"])}프레임) | '
-                f'사유=최근 판정 위치 중복(45px 이내, pos=({cx:.0f},{cy:.0f}))'
-            )
-            return
+        # (12-07) '최근 판정 위치 45px 이내면 중복' 검사는 제거: 판정 구역이 고정이라
+        # 1.5 s 안에 뒤따르는 다른 사과까지 잘랐음. 같은 사과의 재판정은 graded_tracks 로 막음
 
         samples = buf['samples']
         best_conf = max(s[2] for s in samples)
@@ -288,10 +279,10 @@ class GraderNode(Node):
         else:
             cls_id = quality_id
 
-        self.graded_ids.add(track_id)
         if len(self.graded_ids) > 500:
-            self.graded_ids.clear()
-        self.recent_events.append((now, cx, cy))
+            # 아직 화면에 보이는 확정 사과 ID 는 남겨 둬야 재판정되지 않음
+            self.graded_ids = set(self.graded_tracks)
+        self._mark_graded(track_id, (cx, cy), now)
 
         grade_label = GRADE_LABELS.get(cls_id, f'class_{cls_id}')
         self._publish_result(track_id, cls_id, best_conf, diameter_mm)
@@ -340,11 +331,6 @@ class GraderNode(Node):
         infer_ms = (time.perf_counter() - t0) * 1000.0
 
         now = self._msg_time_sec(msg)
-        self.recent_events = [
-            (t, px, py) for (t, px, py) in self.recent_events
-            if 0.0 <= (now - t) < 1.5
-        ]
-
         if results and results[0].boxes is not None:
             for box in results[0].boxes:
                 cls_id = int(box.cls[0].item())
@@ -359,6 +345,10 @@ class GraderNode(Node):
 
                 track_id = self._resolve_track_id(raw_id, cx, cy, now)
                 if track_id in self.graded_ids:
+                    graded = self.graded_tracks.get(track_id)
+                    if graded is not None:
+                        graded['last_pos'] = (cx, cy)
+                        graded['last_seen'] = now
                     continue
 
                 if self._in_roi_and_not_clipped(x1, y1, x2, y2, cx, cy, w, h):
@@ -389,6 +379,9 @@ class GraderNode(Node):
                     self.track_buffers[track_id]['last_seen'] = now
                     self.track_buffers[track_id]['last_pos'] = (cx, cy)
                     self._finalize_track(track_id, infer_ms, now)
+
+        # 화면에서 사라진 확정 사과는 더 따라가지 않음
+        prune_tracks(self.graded_tracks, now, GRADED_MAX_AGE)
 
         # 시야에서 완전히 사라진 미확정 버퍼 정리 및 확정 발행
         stale_ids = [
