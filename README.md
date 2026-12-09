@@ -15,6 +15,20 @@
 
 ---
 
+## 🎬 시연 영상 (2026-12-08)
+
+| 창고 월드 — 판정 → 4레인 분류 → AMR 2대 운반 (4배속) | 라이다로 창고 맵 스캔 — SLAM (7.5배속) |
+|---|---|
+| [![창고 월드 시연](docs/media/apc_demo_preview_thumb.jpg)](docs/media/apc_demo_preview_4x.mp4) | [![SLAM 맵 스캔](docs/media/apc_slam_scan_thumb.jpg)](docs/media/apc_slam_scan.mp4) |
+
+- [기본 월드 연습 영상](docs/media/apc_demo_4x.mp4) · [SLAM 지도 vs 자동 생성 Nav2 지도](docs/media/apc_slam_vs_generated.png)
+- 같은 파일: [Google Drive `시연영상/2026-12-08`](https://drive.google.com/drive/folders/1ClXDhPv5Mpmgatchi_j74ooU9LIMppSm)
+- AMR 2대(amr_1 특·상 / amr_2 보통·비상품, 통 앞 줄 한 대씩): `bash scripts/run_apc.sh --auto --amrs 2 --preview`
+- SLAM 지도가 47 % 만 덮인 이유: TurtleBot3 라이다 최대 3.5 m → 벽에서 먼 넓은 빈 곳은 미탐색(회색). 찍힌 장애물의 92 % 는 자동 생성 지도와 15 cm 이내
+- 녹화 방법: Gazebo headless + 녹화용 카메라(sim 초당 7.5장) → 30 fps 로 이어 붙임 (실제 시뮬 속도 RTF 약 0.3~0.5)
+
+---
+
 ## 👥 팀 구성 및 역할
 
 | 파트 | 담당 | 주요 패키지 | 브랜치 접두어 |
