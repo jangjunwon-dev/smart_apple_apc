@@ -19,7 +19,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from nav2_common.launch import RewrittenYaml
 
@@ -69,6 +69,12 @@ def generate_launch_description():
         DeclareLaunchArgument('map',
                               default_value=os.path.join(sim_share, 'maps', 'apc_world.yaml'),
                               description='Nav2 지도 yaml (월드와 같은 이름의 maps/*.yaml)'),
+        DeclareLaunchArgument('keepout_mask',
+                              default_value=os.path.join(sim_share, 'maps',
+                                                         'apc_world_keepout.yaml'),
+                              description='Nav2 keepout 마스크 yaml — 적재 구역 판을 밟지 않게 '
+                                          '(gen_nav2_map.py 가 만든 maps/*_keepout.yaml, '
+                                          '빈 값이면 keepout 끔)'),
         DeclareLaunchArgument('namespace', default_value='',
                               description='로봇 네임스페이스 (여러 대일 때 amr_1, amr_2 ...)'),
         DeclareLaunchArgument('amcl_saved_pose', default_value='/tmp/amcl_saved_pose',
@@ -88,7 +94,10 @@ def generate_launch_description():
                 'params_file': nav2_params,
                 'use_sim_time': 'true',
                 'autostart': 'true',
-                'use_keepout_zones': 'false',
+                # 적재 구역 판(zone_*) 위로 경로를 만들지 않음 (마스크가 있을 때만)
+                'use_keepout_zones': PythonExpression(
+                    ["'", LaunchConfiguration('keepout_mask'), "' != ''"]),
+                'keepout_mask': LaunchConfiguration('keepout_mask'),
                 'use_speed_zones': 'false',
             }.items(),
         ),

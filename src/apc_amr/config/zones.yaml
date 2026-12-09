@@ -27,3 +27,14 @@ task_manager_node:
     zone_ZONE_B_xy: [4.0, 0.0]    # 상
     zone_ZONE_C_xy: [4.0, -2.0]   # 보통
     zone_ZONE_R_xy: [0.0, -3.0]   # 비상품
+    # 하역 때 설 위치: 구역 판(1 m) + keepout 여유(0.25 m) 바깥, 판을 바라봄.
+    # Nav2 keepout 마스크(maps/*_keepout.yaml)가 판 위로 경로를 못 만들게 막음 — 로봇이 판을 밟지 않음
+    # (사과 더미는 그대로 판 위에 쌓임). 없으면 예전처럼 구역 중심으로 들어감
+    unload_ZONE_A_xy: [3.15, 2.0]
+    unload_ZONE_A_yaw: 0.0
+    unload_ZONE_B_xy: [3.15, 0.0]
+    unload_ZONE_B_yaw: 0.0
+    unload_ZONE_C_xy: [3.15, -2.0]
+    unload_ZONE_C_yaw: 0.0
+    unload_ZONE_R_xy: [0.85, -3.0]     # 동쪽에서 (통 앞 줄 출구와 떨어지게)
+    unload_ZONE_R_yaw: 3.141592653589793
