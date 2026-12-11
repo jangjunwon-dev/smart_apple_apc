@@ -35,10 +35,10 @@
 - [x] `grader_node` 실제 모드(`mock:=false`) 구현 (cv_bridge → 추론 → 발행, `header.stamp` 포함)
 - [x] 같은 사과 중복 판정 방지 (ByteTrack ID + 좌표 거리 중복 차단 + 다중 프레임 투표)
 - [x] 통합 실주행 중복 판정 방지 — 판정 끝난 사과를 계속 추적 (#53, 장준원). 중복 26건 → 0~1건
-- [ ] 정확도 지표(mAP, 등급 정확도) 표 작성 — 통합 실측 참고값: 판정률 90~100 %, 시뮬 크기 정답 대비 지름 +2.6~3.0 mm (#46)
+- [x] 정확도 지표 표 작성 — [최종 보고서](https://docs.google.com/document/d/1z2thED_aOXCRNzYAg-Jj_bau1ezVhec3uEGNCHTdpsw/edit) 3.1절. 모델 P 0.569 / R 0.781 / mAP50 0.681, 통합 판정률 100 % (44/44), 지름 +2.6~3.0 mm, 크기 정답 일치 50~67 % (#46). 클래스별 지표는 학습 기록에 없어 제외
 
 ### 🅑 AMR 주행·물류 (`apc_amr`) — 박해원
-- [ ] Nav2 튜토리얼 (`nav2_bringup` TurtleBot4 시뮬레이션) 실행해보기
+- [x] Nav2 조정 정리 — [최종 보고서](https://docs.google.com/document/d/1z2thED_aOXCRNzYAg-Jj_bau1ezVhec3uEGNCHTdpsw/edit) 3.2절 (progress checker, AMCL, 서버 대기 100 ms, keepout, 네임스페이스, 재시도). Lyrical에 TurtleBot4 패키지가 없어 튜토리얼 대신 TurtleBot3 실제 운반 흐름에서 조정함
 - [x] APC 월드용 정적 맵 사용 및 AMCL 주행 검증 (#36, #38)
 - [x] `NavigateToPose` 액션 클라이언트 구현 (`_send_nav_goal`)
 - [x] 픽업 → 적재 대기 → 구역 이동 → 하역 대기 → 픽업 복귀 시퀀스
